@@ -40,7 +40,7 @@ def test_data_first_prompt_second():
     if not p.exists():
         return
     text = p.read_text(encoding="utf-8").replace("\r\n", "\n")
-    assert text.startswith("# PACK ·"), "pack.md must start directly with '# PACK ·' (no top prompt)"
+    assert re.match(r"^# PACK \d+ ·", text), "pack.md must start directly with '# PACK <N> ·' (no top prompt)"
     assert "\n\n---\n\n# BTC AI Trading Navigator\n" in text, "Navigator prompt must appear after data section"
     assert text.strip().endswith("If no attractive opportunity exists, NO TRADE is the correct answer."), (
         "pack.md must end with the verbatim Navigator v1.0 prompt"
@@ -86,8 +86,8 @@ def test_pack_deterministic():
     import pack as _pack
     import store as _store
     con = _store.connect(str(db))
-    md1, _ = _pack.build(con, {}, now_ts=1796210000)
-    md2, _ = _pack.build(con, {}, now_ts=1796210000)
+    md1, _ = _pack.build(con, {}, now_ts=1796210000, pack_no=1)
+    md2, _ = _pack.build(con, {}, now_ts=1796210000, pack_no=1)
     con.close()
     assert md1 == md2, "pack.build() is not deterministic"
 

@@ -88,7 +88,10 @@ def main():
         _, extras = collect_all(con)
 
     now_ts = int(time.time())
-    data_md, meta = pack.build(con, extras=extras, now_ts=now_ts)
+    cur_no = store.get_pack_no(con)
+    pack_no = max(1, cur_no) if rebuild_only else (cur_no + 1)
+
+    data_md, meta = pack.build(con, extras=extras, now_ts=now_ts, pack_no=pack_no)
     combined_md = data_md.strip() + "\n\n---\n\n" + prompt_text + "\n"
 
     meta["prompt_version"] = PROMPT_VERSION
@@ -99,11 +102,13 @@ def main():
     (ROOT / "pack.md").write_text(combined_md, encoding="utf-8")
     (ROOT / "pack.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    store.record_build(con, now_ts, "COMPLETE" if meta["complete"] else "PARTIAL", len(combined_md))
+    if not rebuild_only:
+        store.set_pack_no(con, pack_no)
+    store.record_build(con, now_ts, "COMPLETE" if meta["complete"] else "PARTIAL", len(combined_md), f"pack {pack_no}")
     con.close()
 
     print(
-        f"Built pack.md ({len(combined_md):,} chars: data {meta['data_chars']:,} + prompt {meta['prompt_chars']:,}) · "
+        f"Built PACK {pack_no} ({len(combined_md):,} chars: data {meta['data_chars']:,} + prompt {meta['prompt_chars']:,}) · "
         f"{'COMPLETE' if meta['complete'] else 'PARTIAL'}",
         file=sys.stderr,
     )

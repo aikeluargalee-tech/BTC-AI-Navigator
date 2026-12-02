@@ -301,14 +301,30 @@ def okx_derivs(con):
     stamp = 0
     now_s = int(time.time())
 
-    # Current funding + 100 historical 8h funding samples (instant 33d percentile!)
+    # Current funding + up to 300 historical 8h funding samples (~100 days!)
     try:
         f_cur = _get("https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP")["data"][0]
         fr_cur = float(f_cur["fundingRate"]) * 100.0
         fts = min(_ms(f_cur.get("ts") or now_s * 1000), now_s)
-        f_hist = _get("https://www.okx.com/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=100")["data"]
-        f_rows = [(min(_ms(r["fundingTime"]), now_s), float(r["fundingRate"]) * 100.0) for r in f_hist]
-        f_rows.append((fts, fr_cur))
+
+        existing_n = con.execute("SELECT COUNT(*) FROM funding WHERE venue='okx'").fetchone()[0]
+        pages = 3 if existing_n < 270 else 1
+        f_rows = [(fts, fr_cur)]
+        after_ms = None
+        for _ in range(pages):
+            url = "https://www.okx.com/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=100"
+            if after_ms:
+                url += f"&after={after_ms}"
+            batch = _get(url).get("data") or []
+            if not batch:
+                break
+            for r in batch:
+                f_rows.append((min(_ms(r["fundingTime"]), now_s), float(r["fundingRate"]) * 100.0))
+            oldest = min(int(r["fundingTime"]) for r in batch)
+            if oldest == after_ms:
+                break
+            after_ms = oldest
+
         put_funding_many(con, "okx", "BTC-USDT-SWAP", f_rows)
         extra["funding_pct"] = fr_cur
         stamp = max(stamp, fts)
@@ -425,14 +441,17 @@ def deribit_derivs(con):
                 except ValueError:
                     return time.strptime("31DEC99", "%d%b%y")
             expiries = sorted({r["instrument_name"].split("-")[1] for r in rows}, key=_exp_key)
-            # Choose nearest expiry with at least 2 days to avoid 0DTE gamma distortion if available
-            near = expiries[0]
-            now_tm = time.gmtime(now_s)
+            # Choose nearest expiry with at least 7 days to keep wing IV spread comparable day-to-day
+            near = expiries[-1]
+            near_dte = None
             for ex in expiries:
                 try:
-                    ex_ts = calendar.timegm(time.strptime(ex, "%d%b%y"))
-                    if ex_ts - now_s >= 2 * 86400:
+                    # Deribit options expire at 08:00 UTC on expiry date
+                    ex_ts = calendar.timegm(time.strptime(ex, "%d%b%y")) + 8 * 3600
+                    dte_val = (ex_ts - now_s) / 86400.0
+                    if dte_val >= 7.0:
                         near = ex
+                        near_dte = round(dte_val, 1)
                         break
                 except ValueError:
                     continue
@@ -444,6 +463,8 @@ def deribit_derivs(con):
             extra["wing_skew"] = float(put_w["mark_iv"]) - float(call_w["mark_iv"])
             extra["oi_contracts"] = sum(float(r.get("open_interest") or 0.0) for r in rows)
             extra["expiry"] = near
+            if near_dte is not None:
+                extra["dte"] = near_dte
     except Exception as e:
         notes.append(f"options: {type(e).__name__}")
 

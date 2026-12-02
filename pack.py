@@ -102,7 +102,7 @@ def _section_status(sec_id, stamp, has_lines, now_ts):
     return status, round(ah, 1)
 
 
-def build(con, extras=None, now_ts=None):
+def build(con, extras=None, now_ts=None, pack_no=1):
     """Build deterministic data-only markdown + structured metadata dict."""
     extras = extras or {}
     now_ts = int(now_ts if now_ts is not None else time.time())
@@ -144,7 +144,7 @@ def build(con, extras=None, now_ts=None):
             atr1d_pct = (atr1d / last_1d[4]) * 100.0 if last_1d[4] else 0.0
             s1_lines.append(f"- ATR14 (1D): ${atr1d:,.2f} ({atr1d_pct:.2f}% of close) · ADX14 (1D): {adx1d:.1f} · RSI14 (1D): {rsi1d:.1f}")
         if rv30 is not None:
-            pct_s = f" ({rv30_pct:.1f}th pct of 1y)" if rv30_pct is not None else ""
+            pct_s = f" ({rv30_pct:.1f}/100 of 1y)" if rv30_pct is not None else ""
             s1_lines.append(f"- Realised vol 30d (1D closes): {rv30:.1f}%{pct_s}")
 
         # 1D Volume vs 9D SMA
@@ -367,11 +367,12 @@ def build(con, extras=None, now_ts=None):
     if der_ex.get("dvol") is not None:
         rv30_cur = C.realized_vol([b[4] for b in d1], 30) if d1 else None
         vp_s = f" · variance premium (DVOL − RV30d) {fmt_signed(der_ex['dvol'] - rv30_cur, 2, ' vol pts')}" if rv30_cur is not None else ""
-        pct_s = f" ({der_ex['dvol_pct_240d']:.1f}th pct of {der_ex.get('dvol_n', 240)}d)" if der_ex.get("dvol_pct_240d") is not None else ""
+        pct_s = f" ({der_ex['dvol_pct_240d']:.1f}/100 of {der_ex.get('dvol_n', 240)}d)" if der_ex.get("dvol_pct_240d") is not None else ""
         s3_lines.append(f"- Deribit DVOL (30d implied vol): {der_ex['dvol']:.2f}%{pct_s}{vp_s}")
     if der_ex.get("atm_iv") is not None:
+        dte_s = f" · {der_ex['dte']:.1f} DTE" if der_ex.get("dte") is not None else ""
         s3_lines.append(
-            f"- Deribit options ({der_ex.get('expiry', '?')} expiry): ATM IV {der_ex['atm_iv']:.1f}% · "
+            f"- Deribit options ({der_ex.get('expiry', '?')}{dte_s}, >=7 DTE target): ATM IV {der_ex['atm_iv']:.1f}% · "
             f"wing IV spread (0.75x put − 1.25x call, not delta-based): {fmt_signed(der_ex['wing_skew'], 1, ' vol pts')} · "
             f"total option OI {der_ex['oi_contracts']:,.0f} contracts"
         )
@@ -542,7 +543,7 @@ def build(con, extras=None, now_ts=None):
     built_str = dual(now_ts)
 
     header = [
-        f"# PACK · built {built_str} · {PACK_VERSION} · {'COMPLETE' if all_ok else 'PARTIAL'}",
+        f"# PACK {int(pack_no)} · built {built_str} · {PACK_VERSION} · {'COMPLETE' if all_ok else 'PARTIAL'}",
         "",
         "## SOURCES",
         "- " + " · ".join(f"{s['id']} {dual(s['stamp'])} {s['status']}" for s in sections_meta),
@@ -557,6 +558,7 @@ def build(con, extras=None, now_ts=None):
 
     data_md = "\n\n".join(body_parts).strip() + "\n"
     meta = {
+        "pack_no": int(pack_no),
         "pack_version": PACK_VERSION,
         "built": built_str,
         "built_ts": now_ts,

@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS etf_flows (
 CREATE TABLE IF NOT EXISTS builds (
   ts INTEGER PRIMARY KEY, status TEXT, pack_bytes INTEGER, notes TEXT
 );
+CREATE TABLE IF NOT EXISTS meta_kv (
+  key TEXT PRIMARY KEY, value TEXT
+);
 """
 
 
@@ -174,6 +177,16 @@ def put_etf_flows(con, source, rows):
 
 def record_build(con, ts, status, pack_bytes, notes=""):
     con.execute("INSERT OR REPLACE INTO builds VALUES (?,?,?,?)", (ts, status, pack_bytes, notes))
+    con.commit()
+
+
+def get_pack_no(con):
+    row = con.execute("SELECT value FROM meta_kv WHERE key='pack_no'").fetchone()
+    return int(row[0]) if row else 0
+
+
+def set_pack_no(con, n):
+    con.execute("INSERT OR REPLACE INTO meta_kv VALUES ('pack_no', ?)", (str(int(n)),))
     con.commit()
 
 
