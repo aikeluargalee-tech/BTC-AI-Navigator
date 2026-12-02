@@ -29,7 +29,9 @@
   @keyframes fl{from{box-shadow:0 0 0 2px #24303b inset}to{box-shadow:none}}
   button{font:inherit;font-size:14px;padding:9px 16px;border-radius:10px;cursor:pointer;
          border:1px solid var(--line);color:var(--fg);background:var(--card)}
-  button.primary{background:#24303b;border-color:#3a4c5c}
+  button.quick{background:#183028;border-color:#2d5e4a}
+  button.deep{background:#24303b;border-color:#3a4c5c}
+  button.active-mode{box-shadow:0 0 0 1px var(--fg) inset}
   button.sm{font-size:12px;padding:5px 10px;border-radius:7px}
   button:active{transform:translateY(1px)}
   button[disabled]{opacity:.55;cursor:default}
@@ -62,13 +64,14 @@
   </header>
   <div class="strip" id="strip"></div>
   <div class="actions">
-    <button class="primary" id="copy" disabled>Copy Pack</button>
+    <button class="quick active-mode" id="copyQuick" disabled title="Daily 2-minute check: same live PACK data + concise ~300-word Quick Cockpit prompt">Copy Quick Pack</button>
+    <button class="deep" id="copyDeep" disabled title="Weekly or alert-triggered review: same live PACK data + full 3-stage Navigator v1.1 prompt">Copy Deep Pack</button>
     <button id="reread" title="Re-fetch the latest published pack">Re-read</button>
     <button id="refresh" title="Open BTC-AI-Navigator's own build workflow, then re-read">Refresh ⇢ rebuild</button>
   </div>
   <p class="check" id="check"></p>
   <p class="note">Standalone &amp; self-collected: Binance Vision · OKX · Coinbase · Kraken · Deribit · CoinMarketCap · CoinMetrics · DefiLlama · Yahoo Finance · FRED.
-  Closed UTC bars first, <b>BTC AI Trading Navigator v1.1</b> prompt at the bottom. Paste into ChatGPT, Gemini, Qwen, or DeepSeek to execute Stages 1–3 independently.
+  Same closed-UTC data first: <b>Copy Quick Pack</b> for your 2-minute daily check, <b>Copy Deep Pack</b> for weekly or alert-triggered 3-stage reviews (<code>v1.1</code>).
   <b>Refresh ⇢ rebuild</b> opens this repo's build workflow — press <b>Run workflow</b> (~15s), wait for Pages to deploy, then click <b>Re-read</b> (also auto-rebuilds hourly at :11 UTC).</p>
 
   <details class="manual" id="manualBox">
@@ -107,7 +110,7 @@
       </div>
     </div>
     <div class="m-bar">
-      <span>Filled values append as <code>## 8 USER-SUPPLIED INPUTS</code> before the prompt. Fee fields stay saved in this browser.</span>
+      <span>Filled values append as <code>## 8 USER-SUPPLIED INPUTS</code> to both Quick and Deep packs. Fee fields stay saved in this browser.</span>
       <div class="m-btns">
         <button class="sm" type="button" id="clearSopr">Clear SOPR</button>
         <button class="sm" type="button" id="clearAll">Clear All</button>
@@ -123,8 +126,11 @@ const WORKFLOW = "https://github.com/aikeluargalee-tech/BTC-AI-Navigator/actions
 const STORAGE_KEY = "btc_ai_navigator_manual_v1";
 const FIELD_IDS = ["mSoprDate", "mAsopr", "mStsSopr", "mLtsSopr", "mMakerFee", "mTakerFee", "mFeeNote"];
 
-let BASE_RAW = "";
-let FINAL_RAW = "";
+let BASE_DEEP = "";
+let BASE_QUICK = "";
+let FINAL_DEEP = "";
+let FINAL_QUICK = "";
+let VIEW_MODE = "quick";
 let LAST_META = null;
 let LAST_AT = null;
 
@@ -192,21 +198,45 @@ function buildManualBlock(vals){
   return "## 8 USER-SUPPLIED INPUTS (manual — outside automated pipeline)\n" + lines.join("\n");
 }
 
+function injectManual(raw, block){
+  if (!raw) return "";
+  const marker = "\n\n---\n\n# BTC AI Trading Navigator";
+  if (block && raw.includes(marker)){
+    const idx = raw.indexOf(marker);
+    return raw.slice(0, idx) + "\n\n" + block + raw.slice(idx);
+  }
+  return raw;
+}
+
 function renderCombined(){
   const vals = saveManual();
   const block = buildManualBlock(vals);
-  if (!BASE_RAW) return;
+  if (!BASE_DEEP && !BASE_QUICK) return;
 
-  const marker = "\n\n---\n\n# BTC AI Trading Navigator";
-  if (block && BASE_RAW.includes(marker)){
-    const idx = BASE_RAW.indexOf(marker);
-    FINAL_RAW = BASE_RAW.slice(0, idx) + "\n\n" + block + BASE_RAW.slice(idx);
-  } else {
-    FINAL_RAW = BASE_RAW;
-  }
-  $("body").textContent = FINAL_RAW;
+  FINAL_DEEP = injectManual(BASE_DEEP, block);
+  FINAL_QUICK = injectManual(BASE_QUICK || BASE_DEEP, block);
+
+  $("copyQuick").classList.toggle("active-mode", VIEW_MODE === "quick");
+  $("copyDeep").classList.toggle("active-mode", VIEW_MODE === "deep");
+
+  $("body").textContent = VIEW_MODE === "quick" ? FINAL_QUICK : FINAL_DEEP;
   $("body").className = "";
-  $("copy").disabled = false;
+  $("copyQuick").disabled = !FINAL_QUICK;
+  $("copyDeep").disabled = !FINAL_DEEP;
+}
+
+async function copyText(text, btn, label){
+  try{
+    await navigator.clipboard.writeText(text);
+    btn.textContent = `Copied ${label} (${text.length.toLocaleString()} chars)`;
+    setTimeout(() => btn.textContent = `Copy ${label} Pack`, 1600);
+  }catch(e){
+    const ta = document.createElement("textarea");
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); ta.remove();
+    btn.textContent = `Copied ${label}`;
+    setTimeout(() => btn.textContent = `Copy ${label} Pack`, 1600);
+  }
 }
 
 async function load(bust){
@@ -215,16 +245,22 @@ async function load(bust){
   if (bust){ btn.disabled = true; btn.textContent = "Re-reading…"; }
   try{
     const q = "?t=" + Date.now();
-    const [mdRes, jsRes] = await Promise.all([
+    const [mdRes, qRes, jsRes] = await Promise.all([
       fetch("pack.md" + q, {cache: "no-store"}),
+      fetch("pack-quick.md" + q, {cache: "no-store"}),
       fetch("pack.json" + q, {cache: "no-store"})
     ]);
     if (!mdRes.ok || !jsRes.ok) throw new Error("pack not built yet");
-    const [text, meta] = await Promise.all([mdRes.text(), jsRes.json()]);
+    const [deepText, quickText, meta] = await Promise.all([
+      mdRes.text(),
+      qRes.ok ? qRes.text() : Promise.resolve(""),
+      jsRes.json()
+    ]);
 
     const ms = Math.round(performance.now() - t0);
-    const changed = BASE_RAW && text !== BASE_RAW ? text.length - BASE_RAW.length : (BASE_RAW ? 0 : null);
-    BASE_RAW = text;
+    const changed = BASE_DEEP && deepText !== BASE_DEEP ? deepText.length - BASE_DEEP.length : (BASE_DEEP ? 0 : null);
+    BASE_DEEP = deepText;
+    BASE_QUICK = quickText || deepText;
     LAST_META = meta;
 
     const pno = $("packno");
@@ -246,10 +282,7 @@ async function load(bust){
     renderCombined();
 
     const c = $("check");
-    const breakdown = meta.data_chars && meta.prompt_chars
-      ? ` (data ${meta.data_chars.toLocaleString()} + prompt ${meta.prompt_chars.toLocaleString()})`
-      : "";
-    let msg = `checked <b>${stamp()}</b> · ${ms} ms · ${FINAL_RAW.length.toLocaleString()} chars${breakdown}`;
+    let msg = `checked <b>${stamp()}</b> · ${ms} ms · Quick ${FINAL_QUICK.length.toLocaleString()} chars · Deep ${FINAL_DEEP.length.toLocaleString()} chars`;
     if (changed === null) msg += " · first load";
     else if (changed === 0) msg += ` · unchanged since ${LAST_AT}`;
     else msg += ` · <b>changed: ${changed > 0 ? "+" : ""}${changed} chars</b>`;
@@ -267,7 +300,8 @@ async function load(bust){
     $("state").textContent = "";
     $("body").textContent = "Could not load pack.md — " + e.message;
     $("body").className = "err";
-    $("copy").disabled = true;
+    $("copyQuick").disabled = true;
+    $("copyDeep").disabled = true;
     $("check").textContent = `checked ${stamp()} · FAILED: ${e.message}`;
   }finally{
     if (bust){ btn.disabled = false; btn.textContent = "Re-read"; }
@@ -284,26 +318,23 @@ $("clearAll").onclick = () => {
   renderCombined();
 };
 
+$("copyQuick").onclick = () => {
+  VIEW_MODE = "quick";
+  renderCombined();
+  copyText(FINAL_QUICK, $("copyQuick"), "Quick");
+};
+$("copyDeep").onclick = () => {
+  VIEW_MODE = "deep";
+  renderCombined();
+  copyText(FINAL_DEEP, $("copyDeep"), "Deep");
+};
+
 $("reread").onclick = () => load(true);
 
 $("refresh").onclick = () => {
   window.open(WORKFLOW, "_blank", "noopener");
   $("check").innerHTML = "opened build workflow — press <b>Run workflow</b> there (~15s), wait for Pages to deploy, then click <b>Re-read</b>";
   setTimeout(() => load(true), 2500);
-};
-
-$("copy").onclick = async () => {
-  try{
-    await navigator.clipboard.writeText(FINAL_RAW);
-    const b = $("copy"); const t = b.textContent;
-    b.textContent = "Copied " + FINAL_RAW.length.toLocaleString() + " chars";
-    setTimeout(() => b.textContent = t, 1600);
-  }catch(e){
-    const ta = document.createElement("textarea");
-    ta.value = FINAL_RAW; document.body.appendChild(ta); ta.select();
-    document.execCommand("copy"); ta.remove();
-    $("copy").textContent = "Copied";
-  }
 };
 
 loadSavedManual();

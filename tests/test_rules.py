@@ -46,6 +46,14 @@ def test_data_first_prompt_second():
     assert text.strip().endswith("If no attractive opportunity exists, NO TRADE is the correct answer."), (
         "pack.md must end with the verbatim Navigator prompt"
     )
+    pq = ROOT / "pack-quick.md"
+    if pq.exists():
+        qtext = pq.read_text(encoding="utf-8").replace("\r\n", "\n")
+        assert re.match(r"^# PACK \d+ ·", qtext), "pack-quick.md must start with '# PACK <N> ·'"
+        assert "\n\n---\n\n# BTC AI Trading Navigator — Quick Cockpit\n" in qtext, "Quick prompt must follow data"
+        assert qtext.split("\n\n---\n\n# BTC AI Trading Navigator", 1)[0] == text.split("\n\n---\n\n# BTC AI Trading Navigator", 1)[0], (
+            "pack-quick.md and pack.md must share byte-identical data sections"
+        )
 
 
 def test_every_unavailable_has_a_reason():

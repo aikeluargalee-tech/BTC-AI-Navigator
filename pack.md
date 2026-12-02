@@ -1,7 +1,7 @@
-# PACK 5 · built 2026-12-02 16:26:08 UTC / 2026-12-03 00:26:08 SGT · navigator v1.1 · COMPLETE
+# PACK 6 · built 2026-12-02 16:57:25 UTC / 2026-12-03 00:57:25 SGT · navigator v1.1 · COMPLETE
 
 ## SOURCES
-- structure 2026-12-02 15:00:00 UTC / 2026-12-02 23:00:00 SGT OK · spot_flow 2026-12-02 16:26:04 UTC / 2026-12-03 00:26:04 SGT OK · derivs 2026-12-02 16:26:05 UTC / 2026-12-03 00:26:05 SGT OK · onchain 2026-12-01 00:00:00 UTC / 2026-12-01 08:00:00 SGT OK · flows 2026-12-02 00:00:00 UTC / 2026-12-02 08:00:00 SGT OK · macro 2026-12-02 16:26:06 UTC / 2026-12-03 00:26:06 SGT OK
+- structure 2026-12-02 15:00:00 UTC / 2026-12-02 23:00:00 SGT OK · spot_flow 2026-12-02 16:57:14 UTC / 2026-12-03 00:57:14 SGT OK · derivs 2026-12-02 16:57:15 UTC / 2026-12-03 00:57:15 SGT OK · onchain 2026-12-01 00:00:00 UTC / 2026-12-01 08:00:00 SGT OK · flows 2026-12-02 00:00:00 UTC / 2026-12-02 08:00:00 SGT OK · macro 2026-12-02 16:57:17 UTC / 2026-12-03 00:57:17 SGT OK
 
 ## FLAGS
 - Every indicator uses CLOSED UTC bars only; forming candles are excluded
@@ -9,7 +9,7 @@
 - Two paid-only on-chain pillars (real-time SOPR and exchange netflow) remain declared as gaps — not zeros
 
 ## 24H DELTA · trajectory vs. prior stored pack
-- INSUFFICIENT HISTORY — 5 prior snapshots stored (span 0.4h), need >=18h for 24H pack delta (accumulates automatically on hourly runs)
+- INSUFFICIENT HISTORY — 6 prior snapshots stored (span 0.9h), need >=18h for 24H pack delta (accumulates automatically on hourly runs)
 
 ## 1 STRUCTURE · own closed UTC klines · 1D / 4H / 1H
 - Primary closed-bar venue: binance BTCUSDT (stored: 449 1D / 301 4H / 754 1H bars)
@@ -21,8 +21,8 @@
 - Last closed 1D spot volume: 23,428 BTC (116% of prior 9D SMA 20,261 BTC)
 - Observed 1D swing pivots (2-bar closed fractal): highs [$81,196 (2026-11-04), $64,603 (2026-11-23), $62,249 (2026-11-27)] · lows [$62,006 (2026-11-15), $55,130 (2026-11-21), $57,300 (2026-11-25)]
 - Last closed 4H close: $59,707.26 (bar 2026-12-02 12:00:00 UTC / 2026-12-02 20:00:00 SGT) · ATR14 $1,012.51 · ADX14 14.3 · RSI14 47.2
-- Observed 4H range (20 closed bars): $57,873.00 – $61,500.00 · close pos 51% · live spot pos 47%
-- Observed 4H range (60 closed bars / 10d): $57,300.38 – $64,603.12 · close pos 33% · live spot pos 31%
+- Observed 4H range (20 closed bars): $57,873.00 – $61,500.00 · close pos 51% · live spot pos 52%
+- Observed 4H range (60 closed bars / 10d): $57,300.38 – $64,603.12 · close pos 33% · live spot pos 33%
 - Observed 4H swing pivots (last 60 closed bars): highs [$62,249, $61,000, $61,500] · lows [$58,237, $57,873, $59,501]
 - Last closed 1H close: $59,707.26 (bar 2026-12-02 15:00:00 UTC / 2026-12-02 23:00:00 SGT) · ATR14 $455.53
 - Rolling VWAP (DERIVED from closed 1H bars): 7D $60,034.27 (-0.54%) · 30D $65,350.55 (-8.64%)
@@ -31,26 +31,27 @@
 - Volume Profile 30D interior nodes (DERIVED, $100 bins): HVN [$64,750, $75,850] · LVN [$57,150, $66,350]
 
 ## 2 SPOT LIQUIDITY & ORDER FLOW · executed volume + live L2 books
-- Live spot venues (AGREE, spread 0.13% @ 2026-12-02 16:26:04 UTC / 2026-12-03 00:26:04 SGT): binance $59,571.04 · coinbase $59,505.81 · kraken $59,502.90 · okx $59,583.20
-- Coinbase premium (Coinbase USD vs binance USDT, live): -65.23 USD (-10.95 bps)
+- Live spot venues (AGREE, spread 0.13% @ 2026-12-02 16:57:14 UTC / 2026-12-03 00:57:14 SGT): binance $59,742.01 · coinbase $59,669.83 · kraken $59,669.20 · okx $59,747.20
+- Coinbase premium (Coinbase USD vs binance USDT, live): -72.18 USD (-12.08 bps)
+- Coinbase premium rolling (DERIVED from stored hourly snapshots): 24H avg -11.77 bps (6 snaps)
 - Executed Spot CVD (MEASURED Binance BTCUSDT closed UTC bars): 24H +2,227 BTC · 7D +4,977 BTC · 30D -2,423 BTC
 - Last closed 1D Spot Taker Buy Ratio (Binance): 55.93% (net +2,777 BTC on 2026-12-01)
-- Visible L2 Order-Book Depth (coinbase+okx+kraken REST snapshot — visible resting book only): ±0.5%: bid 347 vs ask 359 BTC (imbalance -1.8%) | ±1.0%: bid 430 vs ask 418 BTC (imbalance +1.5%) | ±2.0%: bid 609 vs ask 464 BTC (imbalance +13.5%)
-- Largest visible resting levels within ±3%: bid $58,000 (125.1 BTC on coinbase) · ask $59,636 (33.5 BTC on kraken)
+- Visible L2 Order-Book Depth (coinbase+okx+kraken REST snapshot — visible resting book only): ±0.5%: bid 474 vs ask 391 BTC (imbalance +9.6%) | ±1.0%: bid 634 vs ask 609 BTC (imbalance +2.0%) | ±2.0%: bid 829 vs ask 661 BTC (imbalance +11.3%)
+- Largest visible resting levels within ±3%: bid $58,000 (124.2 BTC on coinbase) · ask $60,104 (63.3 BTC on coinbase)
 
 ## 3 DERIVATIVES & POSITIONING · OKX + Deribit + CMC
-- Funding rate (8h): OKX +0.0060% (ann +6.5%) · Deribit +0.0030% (ann +3.3%)
-- OKX funding percentile: 61.1/100 (270 settled 8h intervals = 90.0 days)
-- Perpetual Open Interest: OKX 34,095 BTC ($2.03B) · Deribit 13,746 BTC ($818.00M)
-- OKX OI change (settled 4H marks): 4H -28 BTC (-0.08%) · 24H +184 BTC (+0.54%)
-- Perp basis: OKX perp vs OKX spot -0.031% (perp $59,553.70) · Deribit perp vs index +0.002%
+- Funding rate (8h): OKX +0.0060% (ann +6.6%) · Deribit +0.0027% (ann +3.0%)
+- OKX funding percentile: 61.9/100 (270 settled 8h intervals = 90.0 days)
+- Perpetual Open Interest: OKX 33,773 BTC ($2.02B) · Deribit 13,638 BTC ($813.85M)
+- OKX OI change (settled 4H marks): 4H -274 BTC (-0.80%) · 24H -61 BTC (-0.18%)
+- Perp basis: OKX perp vs OKX spot -0.047% (perp $59,719.30) · Deribit perp vs index +0.023%
 - Perp CVD (MEASURED OKX BTC-USDT-SWAP closed UTC days): 7D +1,099 BTC · 30D -42,494 BTC
-- OKX top-trader L/S account ratio (4H): 1.98 (66.4% long accounts)
-- Deribit DVOL (30d implied vol): 47.73% (90.4/100 of 251d) · variance premium (DVOL − RV30d) +2.23 vol pts
-- Deribit options (11DEC26 · 8.6 DTE, >=7 DTE target): ATM IV 47.1% · wing IV spread (0.75x put − 1.25x call, not delta-based): +29.0 vol pts · total option OI 374,417 contracts
-- Upcoming Deribit option expiries (next 14D OI contracts): 3DEC26 (0.6d): 3,577 · 4DEC26 (1.6d): 28,063 · 11DEC26 (8.6d): 15,993 | largest overall: 25DEC26 (22.6d, 174,022 contracts)
-- Liquidations 24H (ESTIMATED CMC aggregate): $216.3M (longs $133.9M / 62% · shorts $82.4M · 24H -38.6%)
-- Liquidation map key levels (ESTIMATED model, NOT order-book liquidity): 24H shorts cluster ~$59,974 · 24H longs cluster ~$57,634 · 7D magnet ~$63,421 · 34.6% above spot
+- OKX top-trader L/S account ratio (4H): 1.97 (66.3% long accounts)
+- Deribit DVOL (30d implied vol): 47.82% (90.4/100 of 251d) · variance premium (DVOL − RV30d) +2.32 vol pts
+- Deribit options (11DEC26 · 8.6 DTE, >=7 DTE target): ATM IV 47.3% · wing IV spread (0.75x put − 1.25x call, not delta-based): +29.1 vol pts · total option OI 374,802 contracts
+- Upcoming Deribit option expiries (next 14D OI contracts): 3DEC26 (0.6d): 3,616 · 4DEC26 (1.6d): 28,069 · 11DEC26 (8.6d): 16,003 | largest overall: 25DEC26 (22.6d, 174,025 contracts)
+- Liquidations 24H (ESTIMATED CMC aggregate): $227.5M (longs $130.4M / 57% · shorts $97.0M · 24H -36.1%)
+- Liquidation map key levels (ESTIMATED model, NOT order-book liquidity): 24H shorts cluster ~$60,208 · 24H longs cluster ~$58,804 · 7D magnet ~$63,421 · 33.1% above spot
 
 ## 4 ON-CHAIN & VALUATION · CoinMetrics · daily
 - Price (CoinMetrics 1D, as of 2026-12-01): $59,596.64 · 30d -23.7%
@@ -68,11 +69,11 @@
 - Stablecoin supply (pegged USD, DefiLlama daily): $281.08B (as of 2026-12-02) · 7D -0.35% (-$986.87M) · 30D -4.72% (-$13.92B)
 
 ## 6 MACRO · Yahoo Finance (market-session) + FRED (real yield)
-- US 10Y yield (Yahoo, as of 2026-12-02): 5.08% · 5d +3.59%
+- US 10Y yield (Yahoo, as of 2026-12-02): 5.07% · 5d +3.43%
 - US 10Y real yield (DFII10) (FRED, as of 2026-11-30): 2.78% · 5d +0.36%
-- US Dollar Index (DXY) (Yahoo, as of 2026-12-02): 104.82 · 5d +0.97%
-- VIX (Yahoo, as of 2026-12-02): 18.65 · 5d -34.08%
-- S&P 500 (Yahoo, as of 2026-12-02): 7,396.05 · 5d +2.71%
+- US Dollar Index (DXY) (Yahoo, as of 2026-12-02): 104.86 · 5d +1.01%
+- VIX (Yahoo, as of 2026-12-02): 18.82 · 5d -33.47%
+- S&P 500 (Yahoo, as of 2026-12-02): 7,405.10 · 5d +2.83%
 - BTC–SPX correlation (60d closed daily returns, DERIVED): +0.64
 
 ## 7 COMPARABILITY & METHODOLOGY
@@ -230,6 +231,8 @@ Do not use these classifications mechanically. Explain important qualifications.
 ## STAGE 1 — MARKET INTELLIGENCE
 
 **Question: What is actually happening in the Bitcoin market?**
+
+**Tide-first discipline:** For a days-to-weeks swing horizon, weight **daily trend (1D vs. SMA200/EMA21) + multi-week capital flows (20D ETF netflows, 30D stablecoins) + macro backdrop (real yields, DXY)** ahead of intraday noise when establishing the regime and burden of proof.
 
 Independently conduct a market-diagnosis questionnaire.
 
@@ -440,7 +443,7 @@ Tag every price level explicitly as **`ACTIONABLE`**, **`DEVELOPING`**, or **`IL
 | Expected risk/reward | |
 | Confidence | |
 
-Provide exact price levels only when supported by the supplied data. Never invent precision.
+Provide exact price levels only when supported by the supplied data. Never invent precision. **Never use `ESTIMATED` liquidation clusters or single-snapshot L2 walls as primary entry or invalidation triggers** — anchor triggers strictly to `OBSERVED` swing/range levels or `DERIVED` structural anchors (VWAP, POC/VAH/VAL, realised price).
 
 ### 3. BTC-to-USDT rotation examination
 

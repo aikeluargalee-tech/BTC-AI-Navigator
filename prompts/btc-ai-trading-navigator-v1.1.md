@@ -146,6 +146,8 @@ Do not use these classifications mechanically. Explain important qualifications.
 
 **Question: What is actually happening in the Bitcoin market?**
 
+**Tide-first discipline:** For a days-to-weeks swing horizon, weight **daily trend (1D vs. SMA200/EMA21) + multi-week capital flows (20D ETF netflows, 30D stablecoins) + macro backdrop (real yields, DXY)** ahead of intraday noise when establishing the regime and burden of proof.
+
 Independently conduct a market-diagnosis questionnaire.
 
 Determine the following:
@@ -355,7 +357,7 @@ Tag every price level explicitly as **`ACTIONABLE`**, **`DEVELOPING`**, or **`IL
 | Expected risk/reward | |
 | Confidence | |
 
-Provide exact price levels only when supported by the supplied data. Never invent precision.
+Provide exact price levels only when supported by the supplied data. Never invent precision. **Never use `ESTIMATED` liquidation clusters or single-snapshot L2 walls as primary entry or invalidation triggers** — anchor triggers strictly to `OBSERVED` swing/range levels or `DERIVED` structural anchors (VWAP, POC/VAH/VAL, realised price).
 
 ### 3. BTC-to-USDT rotation examination
 

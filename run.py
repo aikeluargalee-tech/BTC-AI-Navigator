@@ -23,6 +23,7 @@ import sources  # noqa: E402
 import store  # noqa: E402
 
 PROMPT_FILE = ROOT / "prompts" / "btc-ai-trading-navigator-v1.1.md"
+QUICK_PROMPT_FILE = ROOT / "prompts" / "btc-ai-trading-navigator-quick-v1.0.md"
 PROMPT_VERSION = "navigator v1.1"
 DB_PATH = ROOT / "navigator.db"
 
@@ -77,8 +78,12 @@ def main():
     if not PROMPT_FILE.exists():
         print(f"ERROR: missing master prompt at {PROMPT_FILE}", file=sys.stderr)
         return 2
+    if not QUICK_PROMPT_FILE.exists():
+        print(f"ERROR: missing quick prompt at {QUICK_PROMPT_FILE}", file=sys.stderr)
+        return 2
 
     prompt_text = PROMPT_FILE.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+    quick_prompt_text = QUICK_PROMPT_FILE.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
     con = store.connect(str(DB_PATH))
     con.execute("PRAGMA busy_timeout = 10000")
 
@@ -95,13 +100,17 @@ def main():
 
     data_md, meta = pack.build(con, extras=extras, now_ts=now_ts, pack_no=pack_no)
     combined_md = data_md.strip() + "\n\n---\n\n" + prompt_text + "\n"
+    quick_combined_md = data_md.strip() + "\n\n---\n\n" + quick_prompt_text + "\n"
 
     meta["prompt_version"] = PROMPT_VERSION
     meta["data_chars"] = len(data_md.strip())
     meta["prompt_chars"] = len(prompt_text)
     meta["total_chars"] = len(combined_md)
+    meta["quick_prompt_chars"] = len(quick_prompt_text)
+    meta["quick_total_chars"] = len(quick_combined_md)
 
     (ROOT / "pack.md").write_text(combined_md, encoding="utf-8")
+    (ROOT / "pack-quick.md").write_text(quick_combined_md, encoding="utf-8")
     (ROOT / "pack.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     if not rebuild_only:
