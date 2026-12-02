@@ -1,54 +1,37 @@
 # BTC AI Navigator
 
-**Live Webpage:** https://aikeluargalee-tech.github.io/BTC-AI-Navigator/
+**Live Webpage:** https://aikeluargalee-tech.github.io/BTC-AI-Navigator/  
+**On-Demand Rebuild:** https://github.com/aikeluargalee-tech/BTC-AI-Navigator/actions/workflows/build.yml
 
-> **One standard data pack + one master trading prompt = one complete AI-led BTC trading assessment.**
+> **One self-reliant data engine + one fixed master prompt = one complete AI-led BTC trading assessment.**
 
-An AI-led, questionnaire-driven, evidence-based decision-support framework for bidirectional **BTC/USDT spot swing trading**.
-
----
-
-## How the Webpage Works
-
-[`index.html`](index.html) automatically assembles a single copy-ready pack in **data-first, prompt-second** order:
-
-1. **Live BTC Data Pack (Top):** Fetches the latest standardised, self-collected BTC data pack from [`btc-hermit`](https://github.com/aikeluargalee-tech/btc-hermit) (`pack.md` + `pack.json` — collected directly from OKX, Coinbase, Kraken, Deribit, DefiLlama, CoinMetrics, and FRED) and **removes `btc-hermit`'s top prompt**, keeping only `# PACK · ...` and all standardised data metrics.
-2. **BTC AI Trading Navigator Prompt (Bottom):** Appends [`prompts/btc-ai-trading-navigator-v1.0.md`](prompts/btc-ai-trading-navigator-v1.0.md) verbatim after a `---` separator.
-3. **One-Click Copy:** Click **Copy Pack** and paste into ChatGPT, Gemini, or DeepSeek so the AI reads the data metrics first and then independently executes Stages 1–3.
-4. **On-Demand Rebuild:** Click **Refresh ⇢ rebuild** to open [`btc-hermit`'s build workflow](https://github.com/aikeluargalee-tech/btc-hermit/actions/workflows/build.yml) (~18s self-contained build refreshing all live sections at once; also runs automatically every hour at `:11 UTC`).
+A standalone, zero-dependency, evidence-based decision-support workstation for bidirectional **BTC/USDT spot swing trading**.
 
 ---
 
-## Architecture & Workflow
+## Standalone Architecture
 
-### 1. Market data pack
-Your self-reliant **Hermes / [`btc-hermit`](https://github.com/aikeluargalee-tech/btc-hermit)** engine produces the standardised BTC data pack directly from primary exchanges and feeds.
+`BTC-AI-Navigator` is **100% self-reliant** — it has zero dependencies on any external repos (`btc-monocle`, `btc-hermit`, `Metric33`, etc.). One GitHub Actions workflow (`build.yml`) collects all live feeds directly, stores closed UTC bars and historical series in `navigator.db`, runs strict honesty checks (`tests/test_rules.py`), and publishes `pack.md` + `pack.json` in **Data-First → Prompt-Second** order:
 
-### 2. BTC AI Trading Navigator
-Open https://aikeluargalee-tech.github.io/BTC-AI-Navigator/, click **Copy Pack**, and paste the combined pack (data metrics first + [`prompts/btc-ai-trading-navigator-v1.0.md`](prompts/btc-ai-trading-navigator-v1.0.md) at the bottom) into ChatGPT, Gemini or DeepSeek.
-
-### 3. Completed AI assessment
-The AI independently completes the three stages and selects the relevant trading questionnaires.
-
-### 4. Your trading decision
-Review its recommendation and manually execute your BTC/USDT spot limit orders where justified.
+1. **Section 1 — Structure (own closed UTC klines):** Binance Vision primary (OKX/Coinbase failover) — closed 1D/4H/1H bars only, SMA50/SMA200/EMA21, Wilder ATR14/ADX14/RSI14, 30D realised vol + 1Y percentile, observed 4H ranges (20 & 60 bars), 1D & 4H fractal swing pivots, derived 7D/30D rolling VWAP, and derived 30D Volume Profile (POC / VAH / VAL).
+2. **Section 2 — Spot Liquidity & Order Flow:** Cross-venue live spot check (Binance Vision, Coinbase, Kraken, OKX), live Coinbase premium (USD & bps), executed Spot CVD (24H/7D/30D) + last closed 1D Taker Buy Ratio, and visible L2 resting order-book depth/imbalance (±0.5% / ±1% / ±2%) + largest visible resting bid/ask walls.
+3. **Section 3 — Derivatives & Positioning:** Multi-venue 8h funding (OKX + Deribit + CMC market avg), instant 100-sample OKX funding percentile, multi-venue OI + 4H/24H OI deltas, OKX & Deribit perp basis, OKX Perp CVD (7D/30D), OKX top-trader L/S ratio, Deribit DVOL (+ 240D percentile & variance premium), Deribit ATM IV + wing IV spread + option OI, and explicitly labelled **ESTIMATED** 24H liquidations + liquidation map levels.
+4. **Section 4 — On-Chain & Valuation:** CoinMetrics daily MVRV, derived realised price (`close / MVRV`), active addresses, miner issuance — with paid-only real-time SOPR and exchange netflow transparently declared `UNAVAILABLE`.
+5. **Section 5 — Capital Flows:** US Spot BTC ETF netflows (1D / 5D / 20D settled via CoinMarketCap) and DefiLlama pegged-USD stablecoin supply (instant 7D & 30D changes).
+6. **Section 6 — Macro:** Same-day / latest market-session US 10Y yield, DXY, VIX, and S&P 500 via Yahoo Finance + US 10Y real yield (`DFII10`) via FRED API + derived 60D BTC–SPX correlation.
+7. **Master Prompt (Bottom):** Verbatim [`prompts/btc-ai-trading-navigator-v1.0.md`](prompts/btc-ai-trading-navigator-v1.0.md) appended after `---`, so AIs read all metrics first and independently complete Stages 1–3.
 
 ---
 
 ## Operating Procedure
 
-1. `btc-hermit` generates the latest standardised BTC data pack.
-2. You copy the complete data-first pack + BTC AI Trading Navigator prompt from the webpage and paste it into your chosen AI.
-3. The AI independently completes all three stages.
-4. You receive the completed questionnaire, trading scenarios and final decision.
+1. Open https://aikeluargalee-tech.github.io/BTC-AI-Navigator/ (auto-rebuilds hourly at `:11 UTC`, or click **Refresh ⇢ rebuild** → **Run workflow** → **Re-read** for an immediate live snapshot).
+2. Click **Copy Pack** and paste into ChatGPT, Gemini, Qwen, or DeepSeek.
+3. The AI independently completes all three stages and selects the relevant questionnaires.
+4. Review the assessment and manually execute BTC/USDT spot limit orders only where justified.
 
-### One Important Principle
-
-**Standardise the data, not the thinking.**
-
-Keep the data-pack format consistent between analyses, while allowing each AI to investigate and interpret the evidence independently.
-
-Keep the Navigator prompt version fixed during comparisons. Update the data pack for each new assessment.
+### Core Principle
+**Standardise the data, not the thinking.** Keep the Navigator prompt version fixed during cross-model comparisons; refresh the data pack for each new assessment.
 
 ---
 
@@ -56,18 +39,19 @@ Keep the Navigator prompt version fixed during comparisons. Update the data pack
 
 ```text
 BTC-AI-Navigator/
-├── index.html                                 # Live webpage (data first from btc-hermit, Navigator prompt bottom)
-├── README.md                                  # Operating procedure & workflow overview
+├── .github/workflows/build.yml                # Hourly + on-demand standalone build & CI rules
+├── run.py                                     # Build runner (collect -> compute -> compose -> verify)
+├── sources.py                                 # Self-reliant pure-stdlib collectors
+├── store.py                                   # Append-only SQLite store (navigator.db)
+├── compute.py                                 # Closed-UTC technicals, VWAP, Volume Profile, CVD, pivots
+├── pack.py                                    # Neutral data-pack formatter
+├── tests/test_rules.py                        # Honesty & integrity CI assertions
+├── index.html                                 # One-click Copy Pack web UI
 ├── prompts/
-│   └── btc-ai-trading-navigator-v1.0.md       # Master prompt (Version 1.0) — single source of truth
-├── data-packs/                                # Optional archived BTC data packs
-│   └── README.md
-└── assessments/                               # Archived AI assessments for cross-model comparison
-    └── README.md
+│   └── btc-ai-trading-navigator-v1.0.md       # Fixed master prompt (Version 1.0)
+├── navigator.db                               # SQLite historical store
+├── pack.md                                    # Built pack (Data FIRST + Navigator v1.0 BOTTOM)
+├── pack.json                                  # Metadata consumed by index.html
+├── data-packs/                                # Optional archived packs
+└── assessments/                               # Optional archived AI outputs
 ```
-
-## Versioning Convention
-
-- **Prompt versions**: Never overwrite an active prompt during comparisons. Create a new versioned file (e.g., `prompts/btc-ai-trading-navigator-v1.1.md`) and update `PROMPT_PATH` / `PROMPT_VER` in `index.html` when intentionally switching versions.
-- **Data packs**: Optionally archive snapshots with timestamped filenames (e.g., `data-packs/2026-12-02-btc-data-pack.md`).
-- **Assessments**: Group outputs by assessment date and model (e.g., `assessments/2026-12-02/gemini.md`, `chatgpt.md`, `deepseek.md`) to compare reasoning against the same fixed prompt version and data pack.

@@ -1,0 +1,571 @@
+"""BTC AI Navigator pack composer — neutral, strictly-labelled market data brief.
+
+Produces the data section (# PACK ...) only; run.py appends the fixed
+BTC AI Trading Navigator prompt at the bottom so AIs read metrics first
+and then independently execute Stages 1-3.
+
+Zero opinion words. Every derived or estimated value is explicitly labelled.
+"""
+import time
+from datetime import datetime, timedelta, timezone
+
+import compute as C
+import store as S
+
+PACK_VERSION = "navigator v1.0"
+TOLERANCE_H = {
+    "structure": 6.0,
+    "spot_flow": 2.0,
+    "derivs": 2.0,
+    "onchain": 40.0,
+    "flows": 30.0,
+    "macro": 96.0,   # covers US weekends / holidays cleanly
+}
+
+
+def dual(ts):
+    if not ts:
+        return "unstamped"
+    dt = datetime.fromtimestamp(int(ts), tz=timezone.utc)
+    sgt = dt + timedelta(hours=8)
+    return f"{dt.strftime('%Y-%m-%d %H:%M:%S')} UTC / {sgt.strftime('%Y-%m-%d %H:%M:%S')} SGT"
+
+
+def ymd(ts):
+    if not ts:
+        return "unstamped"
+    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d")
+
+
+def age_h(ts, now_ts):
+    if not ts:
+        return None
+    return max(0.0, (now_ts - int(ts)) / 3600.0)
+
+
+def fmt_usd(v, dp=2):
+    if v is None:
+        return "UNAVAILABLE"
+    sign = "-" if v < 0 else ""
+    av = abs(v)
+    if av >= 1e9:
+        return f"{sign}${av / 1e9:,.{dp}f}B"
+    if av >= 1e6:
+        return f"{sign}${av / 1e6:,.{dp}f}M"
+    return f"{sign}${av:,.{dp}f}"
+
+
+def fmt_signed_usd(v, dp=1):
+    if v is None:
+        return "UNAVAILABLE"
+    sign = "+" if v > 0 else ("-" if v < 0 else "")
+    av = abs(v)
+    if av >= 1e9:
+        return f"{sign}${av / 1e9:,.{dp}f}B"
+    if av >= 1e6:
+        return f"{sign}${av / 1e6:,.{dp}f}M"
+    return f"{sign}${av:,.{dp}f}"
+
+
+def fmt_signed(v, dp=2, suffix=""):
+    if v is None:
+        return "UNAVAILABLE"
+    sign = "+" if v > 0 else ""
+    return f"{sign}{v:,.{dp}f}{suffix}"
+
+
+def _best_klines(con, interval):
+    """Pick the venue with the freshest closed bars (preferring Binance Vision for taker_buy_vol)."""
+    candidates = [
+        ("binance", "BTCUSDT"),
+        ("okx", "BTC-USDT"),
+        ("coinbase", "BTC-USD"),
+    ]
+    best = []
+    best_meta = None
+    for venue, sym in candidates:
+        rows = S.get_klines(con, venue, sym, interval)
+        if not rows:
+            continue
+        if not best or rows[-1][0] > best[-1][0] or (rows[-1][0] == best[-1][0] and venue == "binance"):
+            best = rows
+            best_meta = (venue, sym)
+    return best, best_meta
+
+
+def _section_status(sec_id, stamp, has_lines, now_ts):
+    if not has_lines or not stamp:
+        return "MISSING", None
+    ah = age_h(stamp, now_ts)
+    tol = TOLERANCE_H.get(sec_id, 24.0)
+    status = "OK" if ah <= tol else "STALE"
+    return status, round(ah, 1)
+
+
+def build(con, extras=None, now_ts=None):
+    """Build deterministic data-only markdown + structured metadata dict."""
+    extras = extras or {}
+    now_ts = int(now_ts if now_ts is not None else time.time())
+    flags = [
+        "Every indicator uses CLOSED UTC bars only; forming candles are excluded",
+        "Derived values say DERIVED; estimated liquidation figures say ESTIMATED and are strictly separate from visible L2 order books",
+        "Two paid-only on-chain pillars (real-time SOPR and exchange netflow) remain declared as gaps — not zeros",
+    ]
+    sections_meta = []
+    md_sections = []
+
+    # ------------------------------------------------------------ 1. STRUCTURE
+    d1, d1_src = _best_klines(con, "1Dutc")
+    h4, h4_src = _best_klines(con, "4H")
+    h1, h1_src = _best_klines(con, "1H")
+    s1_lines = []
+    s1_stamp = 0
+
+    if d1:
+        closes_1d = [b[4] for b in d1]
+        last_1d = d1[-1]
+        s1_stamp = max(s1_stamp, last_1d[0])
+        sma50 = C.sma(closes_1d, 50)
+        sma200 = C.sma(closes_1d, 200)
+        ema21 = C.ema(closes_1d, 21)
+        atr1d = C.atr(d1, 14)
+        adx1d = C.adx(d1, 14)
+        rsi1d = C.rsi(closes_1d, 14)
+        rv30, rv30_pct = C.realized_vol_percentile(closes_1d, 30, 365)
+
+        s1_lines.append(f"- Primary closed-bar venue: {d1_src[0]} {d1_src[1]} (stored: {len(d1)} 1D / {len(h4)} 4H / {len(h1)} 1H bars)")
+        s1_lines.append(f"- Last closed 1D close: ${last_1d[4]:,.2f} · bar {dual(last_1d[0])}")
+        if sma50 and sma200 and ema21:
+            dist200 = (last_1d[4] / sma200 - 1.0) * 100.0
+            dist21 = (last_1d[4] / ema21 - 1.0) * 100.0
+            s1_lines.append(f"- SMA50 / SMA200 / EMA21 (1D): ${sma50:,.2f} / ${sma200:,.2f} / ${ema21:,.2f}")
+            s1_lines.append(f"- Distance to SMA200 / EMA21 (1D): {fmt_signed(dist200, 2, '%')} / {fmt_signed(dist21, 2, '%')}")
+        if atr1d is not None and adx1d is not None and rsi1d is not None:
+            atr1d_pct = (atr1d / last_1d[4]) * 100.0 if last_1d[4] else 0.0
+            s1_lines.append(f"- ATR14 (1D): ${atr1d:,.2f} ({atr1d_pct:.2f}% of close) · ADX14 (1D): {adx1d:.1f} · RSI14 (1D): {rsi1d:.1f}")
+        if rv30 is not None:
+            pct_s = f" ({rv30_pct:.1f}th pct of 1y)" if rv30_pct is not None else ""
+            s1_lines.append(f"- Realised vol 30d (1D closes): {rv30:.1f}%{pct_s}")
+
+        # 1D Volume vs 9D SMA
+        if len(d1) >= 10:
+            v_last = last_1d[5]
+            v_sma9 = sum(b[5] for b in d1[-10:-1]) / 9.0
+            if v_sma9 > 0:
+                s1_lines.append(f"- Last closed 1D spot volume: {v_last:,.0f} BTC ({v_last / v_sma9 * 100.0:.0f}% of prior 9D SMA {v_sma9:,.0f} BTC)")
+
+        # 1D fractal pivots
+        hi1d, lo1d = C.swing_pivots(d1[-90:], 2, 2)
+        if hi1d or lo1d:
+            hs = ", ".join(f"${p:,.0f} ({ymd(t)})" for t, p in hi1d[-3:]) or "none"
+            ls = ", ".join(f"${p:,.0f} ({ymd(t)})" for t, p in lo1d[-3:]) or "none"
+            s1_lines.append(f"- Observed 1D swing pivots (2-bar closed fractal): highs [{hs}] · lows [{ls}]")
+
+    if h4:
+        closes_4h = [b[4] for b in h4]
+        last_4h = h4[-1]
+        s1_stamp = max(s1_stamp, last_4h[0])
+        atr4h = C.atr(h4, 14)
+        adx4h = C.adx(h4, 14)
+        rsi4h = C.rsi(closes_4h, 14)
+        s1_lines.append(
+            f"- Last closed 4H close: ${last_4h[4]:,.2f} (bar {dual(last_4h[0])})"
+            + (f" · ATR14 ${atr4h:,.2f} · ADX14 {adx4h:.1f} · RSI14 {rsi4h:.1f}" if None not in (atr4h, adx4h, rsi4h) else "")
+        )
+        if len(h4) >= 20:
+            w20 = h4[-20:]
+            lo20 = min(b[3] for b in w20)
+            hi20 = max(b[2] for b in w20)
+            pos20 = (last_4h[4] - lo20) / (hi20 - lo20) * 100.0 if hi20 > lo20 else 50.0
+            s1_lines.append(f"- Observed 4H range (20 closed bars): ${lo20:,.2f} – ${hi20:,.2f} · close position {pos20:.0f}%")
+        if len(h4) >= 60:
+            w60 = h4[-60:]
+            lo60 = min(b[3] for b in w60)
+            hi60 = max(b[2] for b in w60)
+            pos60 = (last_4h[4] - lo60) / (hi60 - lo60) * 100.0 if hi60 > lo60 else 50.0
+            s1_lines.append(f"- Observed 4H range (60 closed bars / 10d): ${lo60:,.2f} – ${hi60:,.2f} · close position {pos60:.0f}%")
+        hi4h, lo4h = C.swing_pivots(h4[-60:], 2, 2)
+        if hi4h or lo4h:
+            hs = ", ".join(f"${p:,.0f}" for _, p in hi4h[-3:]) or "none"
+            ls = ", ".join(f"${p:,.0f}" for _, p in lo4h[-3:]) or "none"
+            s1_lines.append(f"- Observed 4H swing pivots (last 60 closed bars): highs [{hs}] · lows [{ls}]")
+
+    if h1:
+        last_1h = h1[-1]
+        s1_stamp = max(s1_stamp, last_1h[0])
+        atr1h = C.atr(h1, 14)
+        s1_lines.append(
+            f"- Last closed 1H close: ${last_1h[4]:,.2f} (bar {dual(last_1h[0])})"
+            + (f" · ATR14 ${atr1h:,.2f}" if atr1h is not None else "")
+        )
+        # Derived Rolling VWAP (7D = 168h, 30D = 720h) from closed 1H bars
+        vw7 = C.rolling_vwap(h1, 168)
+        vw30 = C.rolling_vwap(h1, min(720, len(h1))) if len(h1) >= 480 else None
+        if vw7 is not None or vw30 is not None:
+            parts = []
+            if vw7 is not None:
+                parts.append(f"7D ${vw7:,.2f} ({fmt_signed((last_1h[4] / vw7 - 1.0) * 100.0, 2, '%')})")
+            if vw30 is not None:
+                n_days = round(min(720, len(h1)) / 24.0)
+                parts.append(f"{n_days}D ${vw30:,.2f} ({fmt_signed((last_1h[4] / vw30 - 1.0) * 100.0, 2, '%')})")
+            s1_lines.append(f"- Rolling VWAP (DERIVED from closed 1H bars): " + " · ".join(parts))
+
+        # Derived 30D Volume Profile (POC / VAH / VAL) from closed 1H bars
+        vp = C.volume_profile(h1[-720:], bin_size=100.0, va_pct=0.70) if len(h1) >= 168 else None
+        if vp:
+            n_days = round(vp["bars"] / 24.0)
+            s1_lines.append(
+                f"- Volume Profile {n_days}D (DERIVED from {vp['bars']} closed 1H bars, $100 bins, 70% VA): "
+                f"POC ${vp['poc']:,.0f} · VAH ${vp['vah']:,.0f} · VAL ${vp['val']:,.0f}"
+            )
+
+    st1, ah1 = _section_status("structure", s1_stamp, bool(s1_lines), now_ts)
+    sections_meta.append({"id": "structure", "title": "1 STRUCTURE · own closed UTC klines", "stamp": s1_stamp, "age_h": ah1, "status": st1})
+    md_sections.append(("## 1 STRUCTURE · own closed UTC klines · 1D / 4H / 1H", s1_lines))
+
+    # ------------------------------------------------------------ 2. SPOT LIQUIDITY & ORDER FLOW
+    s2_lines = []
+    spot_ex = extras.get("live-spot") or {}
+    books_ex = extras.get("order-books") or {}
+    prices = spot_ex.get("prices") or {}
+    s2_stamp = max(spot_ex.get("ts") or 0, books_ex.get("ts") or 0)
+
+    if prices:
+        vals = list(prices.values())
+        spread_pct = (max(vals) - min(vals)) / min(vals) * 100.0 if min(vals) > 0 else 0.0
+        agree = "AGREE" if spread_pct <= 0.15 else "DIVERGE"
+        vp_str = " · ".join(f"{k} ${v:,.2f}" for k, v in sorted(prices.items()))
+        s2_lines.append(f"- Live spot venues ({agree}, spread {spread_pct:.2f}% @ {dual(spot_ex.get('ts'))}): {vp_str}")
+        if "coinbase" in prices and ("binance" in prices or "okx" in prices):
+            ref_k = "binance" if "binance" in prices else "okx"
+            prem_usd = prices["coinbase"] - prices[ref_k]
+            prem_bps = (prem_usd / prices[ref_k]) * 10000.0 if prices[ref_k] else 0.0
+            s2_lines.append(f"- Coinbase premium (Coinbase USD vs {ref_k} USDT, live): {fmt_signed(prem_usd, 2, ' USD')} ({fmt_signed(prem_bps, 2, ' bps')})")
+    else:
+        s2_lines.append("- Live spot venues: UNAVAILABLE — live ticker fetch did not return prices")
+
+    # Executed Spot CVD & Taker Buy Ratio from Binance Vision closed klines
+    b_h1 = S.get_klines(con, "binance", "BTCUSDT", "1H")
+    b_d1 = S.get_klines(con, "binance", "BTCUSDT", "1Dutc")
+    cvd_24h = C.spot_cvd(b_h1, 24)
+    cvd_7d = C.spot_cvd(b_h1, 168)
+    cvd_30d = C.spot_cvd(b_d1, 30)
+    if any(x is not None for x in (cvd_24h, cvd_7d, cvd_30d)):
+        s2_stamp = max(s2_stamp, (b_h1[-1][0] if b_h1 else 0))
+        parts = []
+        if cvd_24h is not None:
+            parts.append(f"24H {fmt_signed(cvd_24h, 0, ' BTC')}")
+        if cvd_7d is not None:
+            parts.append(f"7D {fmt_signed(cvd_7d, 0, ' BTC')}")
+        if cvd_30d is not None:
+            parts.append(f"30D {fmt_signed(cvd_30d, 0, ' BTC')}")
+        s2_lines.append("- Executed Spot CVD (MEASURED Binance BTCUSDT closed UTC bars): " + " · ".join(parts))
+        if b_d1 and b_d1[-1][5] > 0 and b_d1[-1][7] > 0:
+            tbr = b_d1[-1][7] / b_d1[-1][5] * 100.0
+            net_1d = 2.0 * b_d1[-1][7] - b_d1[-1][5]
+            s2_lines.append(f"- Last closed 1D Spot Taker Buy Ratio (Binance): {tbr:.2f}% (net {fmt_signed(net_1d, 0, ' BTC')} on {ymd(b_d1[-1][0])})")
+    else:
+        s2_lines.append("- Executed Spot CVD: UNAVAILABLE — Binance Vision taker-buy volume series missing")
+
+    # Visible L2 Order-Book Depth & Imbalance (STRICTLY visible resting book, NOT liquidation estimates)
+    if books_ex.get("bands"):
+        v_list = "+".join(books_ex.get("venues") or [])
+        bands = books_ex["bands"]
+        b_parts = []
+        for pct in (0.5, 1.0, 2.0):
+            bd = bands[pct]
+            b_parts.append(
+                f"±{pct:.1f}%: bid {bd['bid_btc']:,.0f} vs ask {bd['ask_btc']:,.0f} BTC (imbalance {fmt_signed(bd['imb_pct'], 1, '%')})"
+            )
+        s2_lines.append(f"- Visible L2 Order-Book Depth ({v_list} REST snapshot — visible resting book only): " + " | ".join(b_parts))
+        tb = books_ex.get("top_bid_wall")
+        ta = books_ex.get("top_ask_wall")
+        if tb and ta:
+            s2_lines.append(
+                f"- Largest visible resting levels within ±3%: bid ${tb[0]:,.0f} ({tb[1]:,.1f} BTC on {tb[2]}) · "
+                f"ask ${ta[0]:,.0f} ({ta[1]:,.1f} BTC on {ta[2]})"
+            )
+    else:
+        s2_lines.append("- Visible L2 Order-Book Depth: UNAVAILABLE — exchange book snapshots failed")
+
+    st2, ah2 = _section_status("spot_flow", s2_stamp, bool(s2_lines), now_ts)
+    sections_meta.append({"id": "spot_flow", "title": "2 SPOT FLOW & BOOK · executed + L2", "stamp": s2_stamp, "age_h": ah2, "status": st2})
+    md_sections.append(("## 2 SPOT LIQUIDITY & ORDER FLOW · executed volume + live L2 books", s2_lines))
+
+    # ------------------------------------------------------------ 3. DERIVATIVES & POSITIONING
+    s3_lines = []
+    okx_ex = extras.get("okx-derivs") or {}
+    der_ex = extras.get("deribit-derivs") or {}
+    cmc_ex = extras.get("cmc") or {}
+    s3_stamp = max(okx_ex.get("ts") or 0, der_ex.get("ts") or 0, cmc_ex.get("ts") or 0)
+
+    # Multi-venue funding
+    f_parts = []
+    if okx_ex.get("funding_pct") is not None:
+        fr = okx_ex["funding_pct"]
+        f_parts.append(f"OKX {fmt_signed(fr, 4, '%')} (ann {fmt_signed(fr * 3 * 365, 1, '%')})")
+    if der_ex.get("perp_funding_8h_pct") is not None:
+        dfr = der_ex["perp_funding_8h_pct"]
+        f_parts.append(f"Deribit {fmt_signed(dfr, 4, '%')} (ann {fmt_signed(dfr * 3 * 365, 1, '%')})")
+    if cmc_ex.get("cmc_funding_avg_pct") is not None:
+        f_parts.append(f"CMC market avg {fmt_signed(cmc_ex['cmc_funding_avg_pct'], 4, '%')}")
+    if f_parts:
+        s3_lines.append("- Funding rate (8h): " + " · ".join(f_parts))
+    else:
+        s3_lines.append("- Funding rate (8h): UNAVAILABLE — venue funding endpoints failed")
+
+    # OKX funding percentile from stored history
+    okx_f_hist = S.series(con, "funding", "venue", "okx", "rate_pct")
+    if okx_f_hist:
+        cur_f = okx_ex.get("funding_pct", okx_f_hist[-1][1])
+        if len(okx_f_hist) >= 90:
+            pct_f = C.percentile_of(okx_f_hist, cur_f, min_points=30)
+            s3_lines.append(f"- OKX funding percentile: {pct_f:.1f}/100 ({len(okx_f_hist)} 8h samples ≈ {len(okx_f_hist)/3:.0f} days)")
+        else:
+            s3_lines.append(f"- OKX funding percentile: INSUFFICIENT HISTORY — {len(okx_f_hist)} samples in store, need 90")
+
+    # Multi-venue OI + 4H/24H OI Delta
+    oi_parts = []
+    if okx_ex.get("oi_btc") is not None:
+        oi_parts.append(f"OKX {okx_ex['oi_btc']:,.0f} BTC ({fmt_usd(okx_ex['oi_usd'])})")
+    if der_ex.get("perp_oi_usd") is not None:
+        oi_parts.append(f"Deribit {der_ex['perp_oi_btc']:,.0f} BTC ({fmt_usd(der_ex['perp_oi_usd'])})")
+    if oi_parts:
+        s3_lines.append("- Perpetual Open Interest: " + " · ".join(oi_parts))
+    if okx_ex.get("oi_4h_delta_btc") is not None or okx_ex.get("oi_24h_delta_btc") is not None:
+        d_parts = []
+        if okx_ex.get("oi_4h_delta_btc") is not None:
+            d_parts.append(f"4H {fmt_signed(okx_ex['oi_4h_delta_btc'], 0, ' BTC')} ({fmt_signed(okx_ex['oi_4h_delta_pct'], 2, '%')})")
+        if okx_ex.get("oi_24h_delta_btc") is not None:
+            d_parts.append(f"24H {fmt_signed(okx_ex['oi_24h_delta_btc'], 0, ' BTC')} ({fmt_signed(okx_ex['oi_24h_delta_pct'], 2, '%')})")
+        s3_lines.append("- OKX OI change: " + " · ".join(d_parts))
+
+    # Perp basis
+    b_parts = []
+    if okx_ex.get("basis_pct") is not None:
+        b_parts.append(f"OKX perp vs OKX spot {fmt_signed(okx_ex['basis_pct'], 3, '%')} (perp ${okx_ex['perp_px']:,.2f})")
+    if der_ex.get("perp_basis_pct") is not None:
+        b_parts.append(f"Deribit perp vs index {fmt_signed(der_ex['perp_basis_pct'], 3, '%')}")
+    if b_parts:
+        s3_lines.append("- Perp basis: " + " · ".join(b_parts))
+
+    # Perp CVD (OKX 1D closed bars, BTC)
+    pt_rows = S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "1D")
+    if len(pt_rows) >= 7:
+        p7 = sum(b - s for _, s, b in pt_rows[-7:])
+        p_parts = [f"7D {fmt_signed(p7, 0, ' BTC')}"]
+        if len(pt_rows) >= 30:
+            p30 = sum(b - s for _, s, b in pt_rows[-30:])
+            p_parts.append(f"30D {fmt_signed(p30, 0, ' BTC')}")
+        s3_lines.append("- Perp CVD (MEASURED OKX BTC-USDT-SWAP closed UTC days): " + " · ".join(p_parts))
+
+    # Top-trader L/S ratio
+    if okx_ex.get("top_ls_ratio") is not None:
+        s3_lines.append(f"- OKX top-trader L/S account ratio (4H): {okx_ex['top_ls_ratio']:.2f} ({okx_ex['top_long_pct']:.1f}% long accounts)")
+
+    # Deribit Options & DVOL
+    if der_ex.get("dvol") is not None:
+        rv30_cur = C.realized_vol([b[4] for b in d1], 30) if d1 else None
+        vp_s = f" · variance premium (DVOL − RV30d) {fmt_signed(der_ex['dvol'] - rv30_cur, 2, ' vol pts')}" if rv30_cur is not None else ""
+        pct_s = f" ({der_ex['dvol_pct_240d']:.1f}th pct of {der_ex.get('dvol_n', 240)}d)" if der_ex.get("dvol_pct_240d") is not None else ""
+        s3_lines.append(f"- Deribit DVOL (30d implied vol): {der_ex['dvol']:.2f}%{pct_s}{vp_s}")
+    if der_ex.get("atm_iv") is not None:
+        s3_lines.append(
+            f"- Deribit options ({der_ex.get('expiry', '?')} expiry): ATM IV {der_ex['atm_iv']:.1f}% · "
+            f"wing IV spread (0.75x put − 1.25x call, not delta-based): {fmt_signed(der_ex['wing_skew'], 1, ' vol pts')} · "
+            f"total option OI {der_ex['oi_contracts']:,.0f} contracts"
+        )
+
+    # Liquidations (ESTIMATED — CoinMarketCap aggregate, strictly separate from visible L2 order book)
+    if cmc_ex.get("liq_total") is not None and cmc_ex["liq_total"] > 0:
+        lt = cmc_ex["liq_total"]
+        ll = cmc_ex.get("liq_longs", 0.0)
+        ls = cmc_ex.get("liq_shorts", 0.0)
+        lchg = cmc_ex.get("liq_chg_24h", 0.0)
+        s3_lines.append(
+            f"- Liquidations 24H (ESTIMATED CMC aggregate): {fmt_usd(lt, 1)} "
+            f"(longs {fmt_usd(ll, 1)} / {ll / lt * 100.0:.0f}% · shorts {fmt_usd(ls, 1)} · 24H {fmt_signed(lchg, 1, '%')})"
+        )
+    else:
+        s3_lines.append("- Liquidations 24H: UNAVAILABLE — CMC summary endpoint failed")
+
+    if cmc_ex.get("liq_est_above_24h") or cmc_ex.get("liq_est_below_24h"):
+        parts = []
+        if cmc_ex.get("liq_est_above_24h"):
+            parts.append(f"24H shorts cluster ~${cmc_ex['liq_est_above_24h']:,.0f}")
+        if cmc_ex.get("liq_est_below_24h"):
+            parts.append(f"24H longs cluster ~${cmc_ex['liq_est_below_24h']:,.0f}")
+        if cmc_ex.get("liq_est_magnet_7d"):
+            parts.append(f"7D magnet ~${cmc_ex['liq_est_magnet_7d']:,.0f}")
+        if cmc_ex.get("liq_est_above_share_pct") is not None:
+            parts.append(f"{cmc_ex['liq_est_above_share_pct']:.1f}% above spot")
+        s3_lines.append("- Liquidation map key levels (ESTIMATED model, NOT order-book liquidity): " + " · ".join(parts))
+
+    st3, ah3 = _section_status("derivs", s3_stamp, bool(s3_lines), now_ts)
+    sections_meta.append({"id": "derivs", "title": "3 DERIVS · OKX + Deribit + CMC", "stamp": s3_stamp, "age_h": ah3, "status": st3})
+    md_sections.append(("## 3 DERIVATIVES & POSITIONING · OKX + Deribit + CMC", s3_lines))
+
+    # ------------------------------------------------------------ 4. ON-CHAIN & VALUATION
+    s4_lines = []
+    cm_price = S.series(con, "onchain", "metric", "PriceUSD", "value")
+    cm_mvrv = S.series(con, "onchain", "metric", "CapMVRVCur", "value")
+    cm_adr = S.series(con, "onchain", "metric", "AdrActCnt", "value")
+    cm_iss = S.series(con, "onchain", "metric", "IssTotUSD", "value")
+    s4_stamp = max((s[-1][0] for s in (cm_price, cm_mvrv, cm_adr, cm_iss) if s), default=0)
+
+    if cm_price:
+        p30 = C.pct_change(cm_price, 30)
+        s4_lines.append(f"- Price (CoinMetrics 1D, as of {ymd(cm_price[-1][0])}): ${cm_price[-1][1]:,.2f}" + (f" · 30d {fmt_signed(p30, 1, '%')}" if p30 is not None else ""))
+    if cm_mvrv:
+        m30 = C.pct_change(cm_mvrv, 30)
+        s4_lines.append(f"- MVRV (CoinMetrics, as of {ymd(cm_mvrv[-1][0])}): {cm_mvrv[-1][1]:.3f}" + (f" · 30d {fmt_signed(m30, 1, '%')}" if m30 is not None else ""))
+    if cm_price and cm_mvrv and cm_price[-1][0] == cm_mvrv[-1][0] and cm_mvrv[-1][1] > 0:
+        rp = cm_price[-1][1] / cm_mvrv[-1][1]
+        s4_lines.append(f"- Realised price: ${rp:,.2f} (DERIVED: {ymd(cm_price[-1][0])} CoinMetrics close / MVRV — realised cap itself is not in free tier)")
+        s4_lines.append(f"- Price / derived realised: {cm_price[-1][1] / rp:.2f}x (same-day basis)")
+    if cm_adr:
+        a30 = C.pct_change(cm_adr, 30)
+        s4_lines.append(f"- Active addresses: {cm_adr[-1][1]:,.0f}" + (f" · 30d {fmt_signed(a30, 1, '%')}" if a30 is not None else ""))
+    if cm_iss:
+        i30 = C.pct_change(cm_iss, 30)
+        s4_lines.append(f"- Issuance to miners (USD): {fmt_usd(cm_iss[-1][1], 1)}" + (f" · 30d {fmt_signed(i30, 1, '%')}" if i30 is not None else ""))
+    s4_lines.append("- SOPR / STH-SOPR: UNAVAILABLE — CoinMetrics community tier rejects SOPR and free BGeometrics lags 7+ days (not used as live data)")
+    s4_lines.append("- Exchange netflow: UNAVAILABLE — paid on-chain tier only (not estimated from price)")
+    if cm_mvrv:
+        s4_lines.append(f"- History in store: {len(cm_mvrv)} daily rows (CoinMetrics settles ~T-1 day)")
+
+    st4, ah4 = _section_status("onchain", s4_stamp, bool(cm_mvrv), now_ts)
+    sections_meta.append({"id": "onchain", "title": "4 ON-CHAIN · CoinMetrics · daily", "stamp": s4_stamp, "age_h": ah4, "status": st4})
+    md_sections.append(("## 4 ON-CHAIN & VALUATION · CoinMetrics · daily", s4_lines))
+
+    # ------------------------------------------------------------ 5. CAPITAL FLOWS
+    s5_lines = []
+    etf_rows = S.series(con, "etf_flows", "source", "cmc", "netflow_usd")
+    st_rows = S.series(con, "stablecoin", "asset", "peggedUSD", "supply_usd")
+    s5_stamp = max((etf_rows[-1][0] if etf_rows else 0), (st_rows[-1][0] if st_rows else 0))
+
+    if etf_rows:
+        e1 = etf_rows[-1][1]
+        e5 = sum(v for _, v in etf_rows[-5:]) if len(etf_rows) >= 5 else None
+        e20 = sum(v for _, v in etf_rows[-20:]) if len(etf_rows) >= 20 else None
+        e_parts = [f"1D {fmt_signed_usd(e1, 1)} (as of {ymd(etf_rows[-1][0])})"]
+        if e5 is not None:
+            e_parts.append(f"5D {fmt_signed_usd(e5, 1)}")
+        if e20 is not None:
+            e_parts.append(f"20D {fmt_signed_usd(e20, 1)}")
+        s5_lines.append("- US Spot BTC ETF Netflow (MEASURED CMC daily settled): " + " · ".join(e_parts))
+    else:
+        s5_lines.append("- US Spot BTC ETF Netflow: UNAVAILABLE — CMC ETF endpoint did not return rows")
+
+    if st_rows:
+        cur_st = st_rows[-1][1]
+        c7_pct = C.pct_change(st_rows, 7)
+        c30_pct = C.pct_change(st_rows, 30)
+        c7_usd = (cur_st - st_rows[-8][1]) if len(st_rows) >= 8 else None
+        c30_usd = (cur_st - st_rows[-31][1]) if len(st_rows) >= 31 else None
+        st_parts = [f"{fmt_usd(cur_st, 2)} (as of {ymd(st_rows[-1][0])})"]
+        if c7_pct is not None and c7_usd is not None:
+            st_parts.append(f"7D {fmt_signed(c7_pct, 2, '%')} ({fmt_signed_usd(c7_usd, 2)})")
+        if c30_pct is not None and c30_usd is not None:
+            st_parts.append(f"30D {fmt_signed(c30_pct, 2, '%')} ({fmt_signed_usd(c30_usd, 2)})")
+        elif len(st_rows) < 31:
+            st_parts.append(f"30D INSUFFICIENT HISTORY — {len(st_rows)} rows in store, need 31")
+        s5_lines.append("- Stablecoin supply (pegged USD, DefiLlama daily): " + " · ".join(st_parts))
+    else:
+        s5_lines.append("- Stablecoin supply (DefiLlama): UNAVAILABLE — DefiLlama stablecoin chart failed")
+
+    st5, ah5 = _section_status("flows", s5_stamp, bool(etf_rows or st_rows), now_ts)
+    sections_meta.append({"id": "flows", "title": "5 FLOWS · ETF + Stablecoins", "stamp": s5_stamp, "age_h": ah5, "status": st5})
+    md_sections.append(("## 5 CAPITAL FLOWS · US Spot ETFs + Stablecoins", s5_lines))
+
+    # ------------------------------------------------------------ 6. MACRO
+    s6_lines = []
+    macro_stamps = []
+    yf_meta = extras.get("yahoo-macro") or {}
+
+    def _macro_line(label, sid_primary, sid_fallback=None, dp=2, unit=""):
+        rows = S.series(con, "macro", "series_id", sid_primary, "value")
+        src = "Yahoo" if sid_primary.startswith("YF_") else "FRED"
+        if not rows and sid_fallback:
+            rows = S.series(con, "macro", "series_id", sid_fallback, "value")
+            src = "FRED"
+        if not rows:
+            s6_lines.append(f"- {label}: UNAVAILABLE — macro series missing")
+            return None
+        ts_last, val_last = rows[-1]
+        # Prefer actual regularMarketTime from Yahoo meta for accurate freshness
+        eff_ts = (yf_meta.get(sid_primary) or {}).get("ts") or ts_last
+        macro_stamps.append(eff_ts)
+        c5 = C.pct_change(rows, 5)
+        c5_s = f" · 5d {fmt_signed(c5, 2, '%')}" if c5 is not None else ""
+        s6_lines.append(f"- {label} ({src}, as of {ymd(ts_last)}): {val_last:,.{dp}f}{unit}{c5_s}")
+        return rows
+
+    _macro_line("US 10Y yield", "YF_TNX", "DGS10", dp=2, unit="%")
+    _macro_line("US 10Y real yield (DFII10)", "DFII10", None, dp=2, unit="%")
+    _macro_line("US Dollar Index (DXY)", "YF_DXY", "DTWEXBGS", dp=2)
+    _macro_line("VIX", "YF_VIX", "VIXCLS", dp=2)
+    spx_rows = _macro_line("S&P 500", "YF_SPX", "SP500", dp=2)
+
+    # Derived 60D BTC-SPX correlation aligned by UTC date
+    if spx_rows and d1:
+        btc_by_day = {(b[0] // 86400) * 86400: b[4] for b in d1}
+        spx_by_day = {(t // 86400) * 86400: v for t, v in spx_rows}
+        common_days = sorted(set(btc_by_day) & set(spx_by_day))
+        if len(common_days) >= 22:
+            btc_r = [btc_by_day[common_days[i]] / btc_by_day[common_days[i - 1]] - 1.0 for i in range(1, len(common_days))]
+            spx_r = [spx_by_day[common_days[i]] / spx_by_day[common_days[i - 1]] - 1.0 for i in range(1, len(common_days))]
+            win = min(60, len(btc_r))
+            corr = C.correlation(btc_r[-win:], spx_r[-win:], min_points=20)
+            if corr is not None:
+                s6_lines.append(f"- BTC–SPX correlation ({win}d closed daily returns, DERIVED): {fmt_signed(corr, 2)}")
+
+    s6_stamp = max(macro_stamps) if macro_stamps else 0
+    st6, ah6 = _section_status("macro", s6_stamp, bool(macro_stamps), now_ts)
+    sections_meta.append({"id": "macro", "title": "6 MACRO · Yahoo + FRED", "stamp": s6_stamp, "age_h": ah6, "status": st6})
+    md_sections.append(("## 6 MACRO · Yahoo Finance (market-session) + FRED (real yield)", s6_lines))
+
+    # ------------------------------------------------------------ 7. COMPARABILITY
+    s7_lines = [
+        "- Closed-bar convention: all technicals, VWAP, Volume Profile, Spot CVD, and pivot highs/lows use CLOSED UTC bars only; live tickers and L2 books are same-session snapshots.",
+        "- Order book vs liquidations: Section 2 L2 depth reflects visible resting exchange orders; Section 3 liquidation clusters are CoinMarketCap model ESTIMATES — never conflate them.",
+        "- On-chain price vs venue spot: CoinMetrics daily series settles ~T-1 day; never treat CoinMetrics vs live spot as a venue premium.",
+        "- Macro dates: Yahoo Finance reflects latest/current US market session (provisional while market is open); FRED DFII10 (real yield) carries FRED's natural 1-2 business-day publication lag.",
+    ]
+    md_sections.append(("## 7 COMPARABILITY & METHODOLOGY", s7_lines))
+
+    # ------------------------------------------------------------ HEADER & META
+    all_ok = all(s["status"] == "OK" for s in sections_meta)
+    valid_stamps = [s["stamp"] for s in sections_meta if s["stamp"]]
+    newest_ts = max(valid_stamps) if valid_stamps else now_ts
+    oldest_ts = min(valid_stamps) if valid_stamps else now_ts
+    built_str = dual(now_ts)
+
+    header = [
+        f"# PACK · built {built_str} · {PACK_VERSION} · {'COMPLETE' if all_ok else 'PARTIAL'}",
+        "",
+        "## SOURCES",
+        "- " + " · ".join(f"{s['id']} {dual(s['stamp'])} {s['status']}" for s in sections_meta),
+        "",
+        "## FLAGS",
+        *[f"- {f}" for f in flags],
+    ]
+
+    body_parts = ["\n".join(header)]
+    for title, lines in md_sections:
+        body_parts.append(title + "\n" + "\n".join(lines))
+
+    data_md = "\n\n".join(body_parts).strip() + "\n"
+    meta = {
+        "pack_version": PACK_VERSION,
+        "built": built_str,
+        "built_ts": now_ts,
+        "as_of": dual(oldest_ts),
+        "as_of_ts": oldest_ts,
+        "newest_ts": newest_ts,
+        "complete": all_ok,
+        "sections": sections_meta,
+        "flags": flags,
+        "store": S.counts(con),
+    }
+    return data_md, meta

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BTC AI NAVIGATOR · BTC pack</title>
+<title>BTC AI NAVIGATOR · Standalone BTC Pack</title>
 <style>
   :root{--bg:#0b0d10;--card:#14171c;--line:#222830;--fg:#e9e6e1;--dim:#8a8f98;--ok:#4ec38a;--warn:#d4a64a;--bad:#d9534f}
   *{box-sizing:border-box}
@@ -32,7 +32,6 @@
   button:active{transform:translateY(1px)}
   button[disabled]{opacity:.55;cursor:default}
   .note{font-size:12px;color:var(--dim);margin:0 0 16px}
-  .note a{color:var(--fg);text-decoration:underline;text-underline-offset:2px}
   pre{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;
       overflow-x:auto;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
   .err{color:var(--bad)}
@@ -48,23 +47,18 @@
   <div class="strip" id="strip"></div>
   <div class="actions">
     <button class="primary" id="copy" disabled>Copy Pack</button>
-    <button id="reread" title="Re-fetch the latest published BTC data pack from btc-hermit">Re-read</button>
-    <button id="refresh" title="Open the btc-hermit build workflow, then re-read the pack">Refresh ⇢ rebuild</button>
+    <button id="reread" title="Re-fetch the latest published pack">Re-read</button>
+    <button id="refresh" title="Open BTC-AI-Navigator's own build workflow, then re-read">Refresh ⇢ rebuild</button>
   </div>
   <p class="check" id="check"></p>
-  <p class="note">Data metrics first (live &amp; self-collected from <a href="https://github.com/aikeluargalee-tech/btc-hermit" target="_blank" rel="noopener">btc-hermit</a>: OKX · Coinbase · Kraken · Deribit · DefiLlama · CoinMetrics · FRED; top prompt removed),
-  <b>BTC AI Trading Navigator v1.0</b> prompt appended at the bottom. Paste the copied pack into ChatGPT, Gemini, or DeepSeek so the AI reads the metrics first and independently completes all three stages.
-  <b>Refresh ⇢ rebuild</b> opens <code>btc-hermit</code>'s build workflow — run it there (~18s), wait for Pages to deploy, then click <b>Re-read</b>.
-  Data also rebuilds hourly at :11 UTC and this page re-checks every 5 minutes.</p>
+  <p class="note">Standalone &amp; self-collected: Binance Vision · OKX · Coinbase · Kraken · Deribit · CoinMarketCap · CoinMetrics · DefiLlama · Yahoo Finance · FRED.
+  Closed UTC bars first, <b>BTC AI Trading Navigator v1.0</b> prompt at the bottom. Paste into ChatGPT, Gemini, Qwen, or DeepSeek to execute Stages 1–3 independently.
+  <b>Refresh ⇢ rebuild</b> opens this repo's build workflow — press <b>Run workflow</b> (~20s), wait for Pages to deploy, then click <b>Re-read</b> (also auto-rebuilds hourly at :11 UTC).</p>
   <pre id="body" class="err">loading pack…</pre>
 </div>
 <script>
 const $ = id => document.getElementById(id);
-
-const HERMIT_BASE = "https://aikeluargalee-tech.github.io/btc-hermit";
-const PROMPT_PATH = "prompts/btc-ai-trading-navigator-v1.0.md";
-const PROMPT_VER  = "navigator v1.0";
-const WORKFLOW    = "https://github.com/aikeluargalee-tech/btc-hermit/actions/workflows/build.yml";
+const WORKFLOW = "https://github.com/aikeluargalee-tech/BTC-AI-Navigator/actions/workflows/build.yml";
 
 let RAW = "";
 let LAST_AT = null;
@@ -76,27 +70,10 @@ function chip(s){
 }
 
 function stamp(){
-  // Dual UTC / SGT timestamp
   const d = new Date();
   const f = x => x.toISOString().slice(0,19).replace("T"," ");
   const sgt = new Date(d.getTime() + 8*3600*1000);
   return f(d) + " UTC / " + f(sgt) + " SGT";
-}
-
-function stripTopPrompt(hermitMd){
-  const normalized = hermitMd.replace(/\r\n/g, "\n");
-  // Primary: locate the "# PACK" data header emitted by btc-hermit
-  const m = normalized.match(/^# PACK\b/m);
-  if (m && m.index != null) {
-    return normalized.slice(m.index).trim();
-  }
-  // Fallback: split after the first "---" separator between prompt and data
-  const sep = "\n\n---\n\n";
-  const idx = normalized.indexOf(sep);
-  if (idx !== -1) {
-    return normalized.slice(idx + sep.length).trim();
-  }
-  throw new Error("could not locate data section (# PACK) in btc-hermit pack.md");
 }
 
 async function load(bust){
@@ -105,33 +82,20 @@ async function load(bust){
   if (bust){ btn.disabled = true; btn.textContent = "Re-reading…"; }
   try{
     const q = "?t=" + Date.now();
-    const [mdRes, jsRes, prRes] = await Promise.all([
-      fetch(`${HERMIT_BASE}/pack.md${q}`, {cache: "no-store"}),
-      fetch(`${HERMIT_BASE}/pack.json${q}`, {cache: "no-store"}),
-      fetch(`${PROMPT_PATH}${q}`, {cache: "no-store"})
+    const [mdRes, jsRes] = await Promise.all([
+      fetch("pack.md" + q, {cache: "no-store"}),
+      fetch("pack.json" + q, {cache: "no-store"})
     ]);
-    if (!mdRes.ok) throw new Error(`btc-hermit pack.md HTTP ${mdRes.status}`);
-    if (!jsRes.ok) throw new Error(`btc-hermit pack.json HTTP ${jsRes.status}`);
-    if (!prRes.ok) throw new Error(`navigator prompt HTTP ${prRes.status}`);
-
-    const [hermitText, meta, promptText] = await Promise.all([
-      mdRes.text(),
-      jsRes.json(),
-      prRes.text()
-    ]);
-
-    const dataOnly = stripTopPrompt(hermitText);
-    const navPrompt = promptText.replace(/\r\n/g, "\n").trim();
-    const combined = dataOnly + "\n\n---\n\n" + navPrompt + "\n";
+    if (!mdRes.ok || !jsRes.ok) throw new Error("pack not built yet");
+    const [text, meta] = await Promise.all([mdRes.text(), jsRes.json()]);
 
     const ms = Math.round(performance.now() - t0);
-    const changed = RAW && combined !== RAW ? combined.length - RAW.length : (RAW ? 0 : null);
-    RAW = combined;
+    const changed = RAW && text !== RAW ? text.length - RAW.length : (RAW ? 0 : null);
+    RAW = text;
 
     const parts = [];
-    if (meta.built) parts.push("data built " + meta.built);
+    if (meta.built) parts.push("built " + meta.built);
     if (meta.pack_version) parts.push(meta.pack_version);
-    parts.push(PROMPT_VER);
     $("asof").textContent = parts.join(" · ");
 
     const b = $("state");
@@ -143,7 +107,10 @@ async function load(bust){
     $("copy").disabled = false;
 
     const c = $("check");
-    let msg = `checked <b>${stamp()}</b> · ${ms} ms · ${RAW.length.toLocaleString()} chars (data ${dataOnly.length.toLocaleString()} + prompt ${navPrompt.length.toLocaleString()})`;
+    const breakdown = meta.data_chars && meta.prompt_chars
+      ? ` (data ${meta.data_chars.toLocaleString()} + prompt ${meta.prompt_chars.toLocaleString()})`
+      : "";
+    let msg = `checked <b>${stamp()}</b> · ${ms} ms · ${RAW.length.toLocaleString()} chars${breakdown}`;
     if (changed === null) msg += " · first load";
     else if (changed === 0) msg += ` · unchanged since ${LAST_AT}`;
     else msg += ` · <b>changed: ${changed > 0 ? "+" : ""}${changed} chars</b>`;
@@ -157,9 +124,9 @@ async function load(bust){
       $("body").classList.add("flash");
     }
   }catch(e){
-    $("asof").textContent = "load error";
+    $("asof").textContent = "no pack";
     $("state").textContent = "";
-    $("body").textContent = "Could not assemble BTC AI Navigator pack — " + e.message;
+    $("body").textContent = "Could not load pack.md — " + e.message;
     $("body").className = "err";
     $("copy").disabled = true;
     $("check").textContent = `checked ${stamp()} · FAILED: ${e.message}`;
@@ -171,9 +138,8 @@ async function load(bust){
 $("reread").onclick = () => load(true);
 
 $("refresh").onclick = () => {
-  // Rebuilding btc-hermit requires GitHub auth, so open the workflow tab and re-read
   window.open(WORKFLOW, "_blank", "noopener");
-  $("check").innerHTML = "opened btc-hermit build workflow — press <b>Run workflow</b> there (~18s), wait for Pages to deploy, then click <b>Re-read</b>";
+  $("check").innerHTML = "opened build workflow — press <b>Run workflow</b> there (~20s), wait for Pages to deploy, then click <b>Re-read</b>";
   setTimeout(() => load(true), 2500);
 };
 
@@ -192,7 +158,7 @@ $("copy").onclick = async () => {
 };
 
 load(false);
-setInterval(() => load(false), 300000); // silent re-check every 5 minutes
+setInterval(() => load(false), 300000);
 </script>
 </body>
 </html>

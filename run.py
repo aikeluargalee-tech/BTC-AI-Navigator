@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""BTC AI Navigator standalone build runner.
+
+Collects all free verified BTC market feeds directly, stores closed UTC bars
+and historical series in navigator.db, composes the neutral data pack, and
+appends the fixed BTC AI Trading Navigator v1.0 prompt at the bottom.
+
+Usage:
+    python run.py              # collect live data + write pack.md and pack.json
+    python run.py --rebuild    # rebuild pack.md from existing navigator.db (no network)
+"""
+import json
+import pathlib
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+import pack  # noqa: E402
+import sources  # noqa: E402
+import store  # noqa: E402
+
+PROMPT_FILE = ROOT / "prompts" / "btc-ai-trading-navigator-v1.0.md"
+PROMPT_VERSION = "navigator v1.0"
+DB_PATH = ROOT / "navigator.db"
+
+
+def collect_all(con):
+    """Run all independent collectors; store writes happen cleanly on main thread or per-connection."""
+    # Network-heavy stateless or per-call collectors run safely in parallel with separate connections
+    def _run(fn):
+        c = store.connect(str(DB_PATH))
+        try:
+            return fn(c)
+        finally:
+            c.close()
+
+    tasks = [
+        ("klines-1D", lambda c: sources.klines_with_failover(c, "1Dutc")),
+        ("klines-4H", lambda c: sources.klines_with_failover(c, "4H")),
+        ("klines-1H", lambda c: sources.klines_with_failover(c, "1H")),
+        ("live-spot", sources.live_spot_venues),
+        ("order-books", sources.order_books),
+        ("okx-derivs", sources.okx_derivs),
+        ("deribit-derivs", sources.deribit_derivs),
+        ("cmc", sources.cmc_derivs_and_etf),
+        ("coinmetrics", sources.coinmetrics),
+        ("defillama", sources.defillama_stablecoins),
+        ("yahoo-macro", sources.yahoo_macro),
+        ("fred", sources.fred_macro),
+    ]
+
+    results = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futs = {name: pool.submit(_run, fn) for name, fn in tasks}
+        for name, fut in futs.items():
+            res = fut.result()
+            results[name] = res
+            tag = "OK  " if res.ok else "FAIL"
+            note = f" ({res.note})" if res.note else ""
+            print(f"  [{tag}] {name:16s} rows={res.rows:<4d}{note}", file=sys.stderr)
+
+    extras = {}
+    for k in ("live-spot", "order-books", "okx-derivs", "deribit-derivs", "cmc", "yahoo-macro"):
+        r = results.get(k)
+        if r and r.ok:
+            ex = dict(r.extra)
+            ex["ts"] = r.stamp
+            extras[k] = ex
+    return results, extras
+
+
+def main():
+    rebuild_only = "--rebuild" in sys.argv
+    if not PROMPT_FILE.exists():
+        print(f"ERROR: missing master prompt at {PROMPT_FILE}", file=sys.stderr)
+        return 2
+
+    prompt_text = PROMPT_FILE.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+    con = store.connect(str(DB_PATH))
+    con.execute("PRAGMA busy_timeout = 10000")
+
+    extras = {}
+    if not rebuild_only:
+        print("Collecting live BTC market feeds...", file=sys.stderr)
+        _, extras = collect_all(con)
+
+    now_ts = int(time.time())
+    data_md, meta = pack.build(con, extras=extras, now_ts=now_ts)
+    combined_md = data_md.strip() + "\n\n---\n\n" + prompt_text + "\n"
+
+    meta["prompt_version"] = PROMPT_VERSION
+    meta["data_chars"] = len(data_md.strip())
+    meta["prompt_chars"] = len(prompt_text)
+    meta["total_chars"] = len(combined_md)
+
+    (ROOT / "pack.md").write_text(combined_md, encoding="utf-8")
+    (ROOT / "pack.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    store.record_build(con, now_ts, "COMPLETE" if meta["complete"] else "PARTIAL", len(combined_md))
+    con.close()
+
+    print(
+        f"Built pack.md ({len(combined_md):,} chars: data {meta['data_chars']:,} + prompt {meta['prompt_chars']:,}) · "
+        f"{'COMPLETE' if meta['complete'] else 'PARTIAL'}",
+        file=sys.stderr,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,686 @@
+"""BTC AI Navigator collectors — 100% self-reliant, pure stdlib, never raises.
+
+Every collector returns a CollectResult with its own observation timestamp.
+Closed UTC bars only for all klines; no forming candles enter indicators.
+"""
+import calendar
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+
+UA = {"User-Agent": "Mozilla/5.0 (BTC-AI-Navigator/1.0)"}
+TIMEOUT = 25
+
+
+@dataclass
+class CollectResult:
+    name: str
+    ok: bool
+    stamp: int = 0
+    rows: int = 0
+    note: str = ""
+    extra: dict = field(default_factory=dict)
+
+
+def _get(url, timeout=TIMEOUT):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def _ms(v):
+    return int(int(v) / 1000)
+
+
+# ---------------------------------------------------------------- 1. KLINES (closed UTC bars only)
+
+def binance_vision_klines(con, interval_api, interval_store, limit=750):
+    """Binance Vision global market-data mirror — works from US GitHub runners.
+    Includes exact quote_vol and taker_buy_base_vol for exact VWAP and Spot CVD.
+    """
+    from store import put_klines
+    try:
+        # Paginate if limit > 1000 is ever requested; single call handles up to 1000
+        url = (
+            "https://data-api.binance.vision/api/v3/klines"
+            f"?symbol=BTCUSDT&interval={interval_api}&limit={min(limit, 1000)}"
+        )
+        d = _get(url)
+        now_ms = int(time.time() * 1000)
+        rows = []
+        for c in d:
+            open_ms = int(c[0])
+            close_ms = int(c[6])
+            # Drop the currently forming bar strictly
+            if close_ms > now_ms:
+                continue
+            rows.append((
+                open_ms // 1000,
+                float(c[1]),
+                float(c[2]),
+                float(c[3]),
+                float(c[4]),
+                float(c[5]),
+                float(c[7]),   # quote_vol (USDT)
+                float(c[9]),   # taker_buy_base_vol (BTC)
+            ))
+        if not rows:
+            return CollectResult(f"binance-vision-{interval_store}", False, note="no closed bars")
+        put_klines(con, "binance", "BTCUSDT", interval_store, rows)
+        return CollectResult(
+            f"binance-vision-{interval_store}",
+            True,
+            rows[-1][0],
+            len(rows),
+            extra={"venue": "binance", "symbol": "BTCUSDT", "last_close": rows[-1][4]},
+        )
+    except Exception as e:
+        return CollectResult(f"binance-vision-{interval_store}", False, note=f"{type(e).__name__}: {e}")
+
+
+def okx_klines(con, interval, limit=300):
+    """OKX spot candles failover (confirmed bars only, c[8] == '1')."""
+    from store import put_klines
+    try:
+        d = _get(f"https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar={interval}&limit={min(limit, 300)}")
+        if d.get("code") != "0":
+            return CollectResult(f"okx-{interval}", False, note=f"okx code {d.get('code')}")
+        rows = [
+            (_ms(c[0]), float(c[1]), float(c[2]), float(c[3]), float(c[4]), float(c[5]), float(c[7]) if len(c) > 7 else 0.0, 0.0)
+            for c in d["data"]
+            if len(c) < 9 or str(c[8]) == "1"
+        ][::-1]
+        if not rows:
+            return CollectResult(f"okx-{interval}", False, note="no closed bars")
+        put_klines(con, "okx", "BTC-USDT", interval, rows)
+        return CollectResult(
+            f"okx-{interval}",
+            True,
+            rows[-1][0],
+            len(rows),
+            extra={"venue": "okx", "symbol": "BTC-USDT", "last_close": rows[-1][4]},
+        )
+    except Exception as e:
+        return CollectResult(f"okx-{interval}", False, note=f"{type(e).__name__}: {e}")
+
+
+def coinbase_klines(con, granularity, interval, limit=300):
+    """Coinbase spot candles failover — drops forming candle strictly."""
+    from store import put_klines
+    try:
+        d = _get(f"https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity={granularity}")
+        cutoff = int(time.time())
+        rows = []
+        for r in d:
+            ts = int(r[0])
+            if ts + int(granularity) > cutoff:
+                continue
+            rows.append((ts, float(r[3]), float(r[2]), float(r[1]), float(r[4]), float(r[5]), 0.0, 0.0))
+        rows.sort()
+        rows = rows[-limit:]
+        if not rows:
+            return CollectResult(f"coinbase-{interval}", False, note="no closed bars")
+        put_klines(con, "coinbase", "BTC-USD", interval, rows)
+        return CollectResult(
+            f"coinbase-{interval}",
+            True,
+            rows[-1][0],
+            len(rows),
+            extra={"venue": "coinbase", "symbol": "BTC-USD", "last_close": rows[-1][4]},
+        )
+    except Exception as e:
+        return CollectResult(f"coinbase-{interval}", False, note=f"{type(e).__name__}: {e}")
+
+
+def klines_with_failover(con, interval):
+    """Binance Vision primary (exact taker_buy_vol + quote_vol), OKX/Coinbase failover."""
+    plan = {
+        "1Dutc": [
+            ("binance", lambda: binance_vision_klines(con, "1d", "1Dutc", 450)),
+            ("okx", lambda: okx_klines(con, "1Dutc", 300)),
+            ("coinbase", lambda: coinbase_klines(con, 86400, "1Dutc", 300)),
+        ],
+        "4H": [
+            ("binance", lambda: binance_vision_klines(con, "4h", "4H", 300)),
+            ("okx", lambda: okx_klines(con, "4H", 300)),
+        ],
+        "1H": [
+            ("binance", lambda: binance_vision_klines(con, "1h", "1H", 750)),
+            ("okx", lambda: okx_klines(con, "1H", 300)),
+            ("coinbase", lambda: coinbase_klines(con, 3600, "1H", 300)),
+        ],
+    }[interval]
+    tried = []
+    for venue, fn in plan:
+        r = fn()
+        if r.ok:
+            return r
+        tried.append(f"{venue}: {r.note[:40]}")
+    return CollectResult(f"klines-{interval}", False, note="; ".join(tried))
+
+
+# ---------------------------------------------------------------- 2. LIVE SPOT + L2 ORDER BOOKS
+
+def live_spot_venues(con):
+    """Same-session spot tickers across Coinbase, Kraken, OKX, and Binance Vision."""
+    venues = {}
+    notes = []
+    ts_now = int(time.time())
+
+    for name, fn in [
+        ("coinbase", lambda: float(_get("https://api.exchange.coinbase.com/products/BTC-USD/ticker")["price"])),
+        ("kraken", lambda: float(next(iter(_get("https://api.kraken.com/0/public/Ticker?pair=XBTUSD")["result"].values()))["c"][0])),
+        ("okx", lambda: float(_get("https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT")["data"][0]["last"])),
+        ("binance", lambda: float(_get("https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT")["price"])),
+    ]:
+        try:
+            venues[name] = fn()
+        except Exception as e:
+            notes.append(f"{name}: {type(e).__name__}")
+
+    return CollectResult(
+        "live-spot",
+        len(venues) >= 2,
+        ts_now if venues else 0,
+        len(venues),
+        note="; ".join(notes),
+        extra={"prices": venues, "ts": ts_now},
+    )
+
+
+def _book_metrics(bids, asks):
+    """bids/asks: list of (price, qty_btc). Returns mid, bands (+-0.5/1/2%), and largest walls within +-3%."""
+    if not bids or not asks:
+        return None
+    bids = sorted(bids, key=lambda x: -x[0])
+    asks = sorted(asks, key=lambda x: x[0])
+    best_bid, best_ask = bids[0][0], asks[0][0]
+    if best_bid <= 0 or best_ask <= 0:
+        return None
+    mid = (best_bid + best_ask) / 2.0
+    bands = {}
+    for pct in (0.5, 1.0, 2.0):
+        lo = mid * (1.0 - pct / 100.0)
+        hi = mid * (1.0 + pct / 100.0)
+        b_btc = sum(q for p, q in bids if p >= lo)
+        a_btc = sum(q for p, q in asks if p <= hi)
+        bands[pct] = {"bid_btc": b_btc, "ask_btc": a_btc}
+    # Largest single resting price level within +-3%
+    near_bids = [(p, q) for p, q in bids if p >= mid * 0.97]
+    near_asks = [(p, q) for p, q in asks if p <= mid * 1.03]
+    top_bid = max(near_bids, key=lambda x: x[1]) if near_bids else None
+    top_ask = max(near_asks, key=lambda x: x[1]) if near_asks else None
+    return {"mid": mid, "bands": bands, "top_bid": top_bid, "top_ask": top_ask}
+
+
+def order_books(con):
+    """Live L2 REST order-book snapshots (visible resting liquidity only, NOT liquidation estimates)."""
+    ts_now = int(time.time())
+    per_venue = {}
+    notes = []
+
+    # Coinbase L2
+    try:
+        d = _get("https://api.exchange.coinbase.com/products/BTC-USD/book?level=2")
+        bids = [(float(x[0]), float(x[1])) for x in d.get("bids", [])]
+        asks = [(float(x[0]), float(x[1])) for x in d.get("asks", [])]
+        m = _book_metrics(bids, asks)
+        if m:
+            per_venue["coinbase"] = m
+    except Exception as e:
+        notes.append(f"coinbase: {type(e).__name__}")
+
+    # OKX L2 (top 400 levels so +-2% is well covered)
+    try:
+        d = _get("https://www.okx.com/api/v5/market/books?instId=BTC-USDT&sz=400")
+        row = (d.get("data") or [{}])[0]
+        bids = [(float(x[0]), float(x[1])) for x in row.get("bids", [])]
+        asks = [(float(x[0]), float(x[1])) for x in row.get("asks", [])]
+        m = _book_metrics(bids, asks)
+        if m:
+            per_venue["okx"] = m
+    except Exception as e:
+        notes.append(f"okx: {type(e).__name__}")
+
+    # Kraken Depth (top 500 levels)
+    try:
+        d = _get("https://api.kraken.com/0/public/Depth?pair=XBTUSD&count=500")
+        res = next(iter((d.get("result") or {}).values()))
+        bids = [(float(x[0]), float(x[1])) for x in res.get("bids", [])]
+        asks = [(float(x[0]), float(x[1])) for x in res.get("asks", [])]
+        m = _book_metrics(bids, asks)
+        if m:
+            per_venue["kraken"] = m
+    except Exception as e:
+        notes.append(f"kraken: {type(e).__name__}")
+
+    if not per_venue:
+        return CollectResult("order-books", False, note="; ".join(notes))
+
+    # Aggregate across all responding venues
+    agg_bands = {}
+    for pct in (0.5, 1.0, 2.0):
+        b_tot = sum(v["bands"][pct]["bid_btc"] for v in per_venue.values())
+        a_tot = sum(v["bands"][pct]["ask_btc"] for v in per_venue.values())
+        imb = ((b_tot - a_tot) / (b_tot + a_tot) * 100.0) if (b_tot + a_tot) > 0 else 0.0
+        agg_bands[pct] = {"bid_btc": b_tot, "ask_btc": a_tot, "imb_pct": imb}
+
+    best_bid_wall = None
+    best_ask_wall = None
+    for vname, vdata in per_venue.items():
+        if vdata["top_bid"] and (best_bid_wall is None or vdata["top_bid"][1] > best_bid_wall[1]):
+            best_bid_wall = (vdata["top_bid"][0], vdata["top_bid"][1], vname)
+        if vdata["top_ask"] and (best_ask_wall is None or vdata["top_ask"][1] > best_ask_wall[1]):
+            best_ask_wall = (vdata["top_ask"][0], vdata["top_ask"][1], vname)
+
+    return CollectResult(
+        "order-books",
+        True,
+        ts_now,
+        len(per_venue),
+        note="; ".join(notes),
+        extra={
+            "venues": list(per_venue.keys()),
+            "bands": agg_bands,
+            "top_bid_wall": best_bid_wall,
+            "top_ask_wall": best_ask_wall,
+        },
+    )
+
+
+# ---------------------------------------------------------------- 3. DERIVATIVES (OKX + Deribit + CMC)
+
+def okx_derivs(con):
+    """OKX funding (+100 historical 8h samples), OI (+4H history), perp basis, perp taker flow, top-trader L/S."""
+    from store import put_funding_many, put_oi_many, put_perp_taker
+    extra = {}
+    notes = []
+    stamp = 0
+    now_s = int(time.time())
+
+    # Current funding + 100 historical 8h funding samples (instant 33d percentile!)
+    try:
+        f_cur = _get("https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP")["data"][0]
+        fr_cur = float(f_cur["fundingRate"]) * 100.0
+        fts = min(_ms(f_cur.get("ts") or now_s * 1000), now_s)
+        f_hist = _get("https://www.okx.com/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=100")["data"]
+        f_rows = [(min(_ms(r["fundingTime"]), now_s), float(r["fundingRate"]) * 100.0) for r in f_hist]
+        f_rows.append((fts, fr_cur))
+        put_funding_many(con, "okx", "BTC-USDT-SWAP", f_rows)
+        extra["funding_pct"] = fr_cur
+        stamp = max(stamp, fts)
+    except Exception as e:
+        notes.append(f"funding: {type(e).__name__}")
+
+    # Current OI + perp/spot basis
+    try:
+        o_cur = _get("https://www.okx.com/api/v5/public/open-interest?instId=BTC-USDT-SWAP")["data"][0]
+        oi_btc = float(o_cur.get("oiCcy") or 0.0)
+        ots = min(_ms(o_cur.get("ts") or now_s * 1000), now_s)
+        perp_px = float(_get("https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT-SWAP")["data"][0]["last"])
+        spot_px = float(_get("https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT")["data"][0]["last"])
+        put_oi_many(con, "okx", "BTC-USDT-SWAP", [(ots, oi_btc, oi_btc * perp_px)])
+        extra["oi_btc"] = oi_btc
+        extra["oi_usd"] = oi_btc * perp_px
+        extra["perp_px"] = perp_px
+        extra["basis_pct"] = (perp_px / spot_px - 1.0) * 100.0
+        stamp = max(stamp, ots)
+    except Exception as e:
+        notes.append(f"oi-cur: {type(e).__name__}")
+
+    # 4H OI history (for 4H & 24H OI delta immediately)
+    try:
+        oh = _get("https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=4H&limit=30")["data"]
+        # [ts_ms, oi_contracts, oi_btc, oi_usd], newest first
+        oh_rows = [(min(_ms(r[0]), now_s), float(r[2]), float(r[3])) for r in reversed(oh)]
+        put_oi_many(con, "okx", "BTC-USDT-SWAP-4H", oh_rows)
+        if len(oh_rows) >= 2:
+            extra["oi_4h_delta_btc"] = oh_rows[-1][1] - oh_rows[-2][1]
+            extra["oi_4h_delta_pct"] = (oh_rows[-1][1] / oh_rows[-2][1] - 1.0) * 100.0 if oh_rows[-2][1] else None
+        if len(oh_rows) >= 7:
+            extra["oi_24h_delta_btc"] = oh_rows[-1][1] - oh_rows[-7][1]
+            extra["oi_24h_delta_pct"] = (oh_rows[-1][1] / oh_rows[-7][1] - 1.0) * 100.0 if oh_rows[-7][1] else None
+    except Exception as e:
+        notes.append(f"oi-hist: {type(e).__name__}")
+
+    # Perp taker volume (1D, unit=0 -> BTC) -> Perp CVD 7D / 30D
+    try:
+        tv = _get("https://www.okx.com/api/v5/rubik/stat/taker-volume-contract?instId=BTC-USDT-SWAP&period=1D&unit=0&limit=35")["data"]
+        # [ts_ms, sell_btc, buy_btc], newest first; drop current unfinished UTC day
+        today_utc = (now_s // 86400) * 86400
+        tv_rows = []
+        for r in reversed(tv):
+            ts_s = _ms(r[0])
+            if ts_s >= today_utc:
+                continue
+            tv_rows.append((ts_s, float(r[1]), float(r[2])))
+        if tv_rows:
+            put_perp_taker(con, "okx", "BTC-USDT-SWAP", "1D", tv_rows)
+    except Exception as e:
+        notes.append(f"perp-taker: {type(e).__name__}")
+
+    # Top-trader long/short account ratio (4H)
+    try:
+        ls = _get("https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio-contract-top-trader?instId=BTC-USDT-SWAP&period=4H&limit=5")["data"]
+        if ls:
+            ratio = float(ls[0][1])
+            extra["top_ls_ratio"] = ratio
+            extra["top_long_pct"] = (ratio / (1.0 + ratio)) * 100.0
+    except Exception as e:
+        notes.append(f"top-ls: {type(e).__name__}")
+
+    return CollectResult("okx-derivs", bool(extra), stamp or now_s, len(extra), note="; ".join(notes), extra=extra)
+
+
+def deribit_derivs(con):
+    """Deribit perpetual funding/OI + options ATM IV, wing spread, total OI, and DVOL (with 240D percentile)."""
+    from store import put_funding_many, put_oi_many
+    extra = {}
+    notes = []
+    now_s = int(time.time())
+
+    # Perpetual funding + OI (second independent funding/OI venue!)
+    try:
+        dp = _get("https://www.deribit.com/api/v2/public/ticker?instrument_name=BTC-PERPETUAL")["result"]
+        fr8 = float(dp["funding_8h"]) * 100.0
+        idx_px = float(dp["index_price"])
+        last_px = float(dp["last_price"])
+        oi_usd = float(dp["open_interest"])
+        oi_btc = oi_usd / idx_px if idx_px > 0 else 0.0
+        ts_s = min(_ms(dp.get("timestamp") or now_s * 1000), now_s)
+        put_funding_many(con, "deribit", "BTC-PERPETUAL", [(ts_s, fr8)])
+        put_oi_many(con, "deribit", "BTC-PERPETUAL", [(ts_s, oi_btc, oi_usd)])
+        extra["perp_funding_8h_pct"] = fr8
+        extra["perp_oi_usd"] = oi_usd
+        extra["perp_oi_btc"] = oi_btc
+        extra["perp_basis_pct"] = (last_px / idx_px - 1.0) * 100.0 if idx_px > 0 else None
+    except Exception as e:
+        notes.append(f"perp: {type(e).__name__}")
+
+    # Options summary (ATM IV, 0.75x put - 1.25x call wing spread, total option OI)
+    try:
+        idx = _get("https://www.deribit.com/api/v2/public/get_index_price?index_name=btc_usd")
+        spot = float(idx["result"]["index_price"])
+        bs = _get("https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option")
+        rows = []
+        for r in bs["result"]:
+            if not r.get("mark_iv"):
+                continue
+            parts = str(r.get("instrument_name", "")).split("-")
+            try:
+                strike = float(parts[2])
+            except (IndexError, ValueError):
+                continue
+            r2 = dict(r)
+            r2["strike"] = strike
+            rows.append(r2)
+        if rows:
+            # Sort expiries chronologically by actual date rather than lexicographically
+            def _exp_key(exp_s):
+                try:
+                    return time.strptime(exp_s, "%d%b%y")
+                except ValueError:
+                    return time.strptime("31DEC99", "%d%b%y")
+            expiries = sorted({r["instrument_name"].split("-")[1] for r in rows}, key=_exp_key)
+            # Choose nearest expiry with at least 2 days to avoid 0DTE gamma distortion if available
+            near = expiries[0]
+            now_tm = time.gmtime(now_s)
+            for ex in expiries:
+                try:
+                    ex_ts = calendar.timegm(time.strptime(ex, "%d%b%y"))
+                    if ex_ts - now_s >= 2 * 86400:
+                        near = ex
+                        break
+                except ValueError:
+                    continue
+            near_rows = [r for r in rows if r["instrument_name"].split("-")[1] == near]
+            atm = min(near_rows, key=lambda r: abs(r["strike"] - spot))
+            put_w = min(near_rows, key=lambda r: abs(r["strike"] - spot * 0.75) + (0 if r["instrument_name"].endswith("P") else 1e9))
+            call_w = min(near_rows, key=lambda r: abs(r["strike"] - spot * 1.25) + (0 if r["instrument_name"].endswith("C") else 1e9))
+            extra["atm_iv"] = float(atm["mark_iv"])
+            extra["wing_skew"] = float(put_w["mark_iv"]) - float(call_w["mark_iv"])
+            extra["oi_contracts"] = sum(float(r.get("open_interest") or 0.0) for r in rows)
+            extra["expiry"] = near
+    except Exception as e:
+        notes.append(f"options: {type(e).__name__}")
+
+    # DVOL current + 240D daily percentile
+    try:
+        now_ms = now_s * 1000
+        start_ms = (now_s - 250 * 86400) * 1000
+        dv = _get(
+            "https://www.deribit.com/api/v2/public/get_volatility_index_data"
+            f"?currency=BTC&start_timestamp={start_ms}&end_timestamp={now_ms}&resolution=1D"
+        )["result"]["data"]
+        vals = [float(r[4]) for r in dv if len(r) >= 5]
+        if vals:
+            cur = vals[-1]
+            extra["dvol"] = cur
+            if len(vals) >= 30:
+                extra["dvol_pct_240d"] = 100.0 * sum(1 for x in vals if x <= cur) / len(vals)
+                extra["dvol_n"] = len(vals)
+    except Exception as e:
+        notes.append(f"dvol: {type(e).__name__}")
+
+    return CollectResult("deribit-derivs", bool(extra), now_s, len(extra), note="; ".join(notes), extra=extra)
+
+
+def cmc_derivs_and_etf(con):
+    """CoinMarketCap public endpoints: US Spot BTC ETF netflow (1D/5D/20D), estimated 24h liquidations & map levels."""
+    from store import put_etf_flows
+    extra = {}
+    notes = []
+    now_s = int(time.time())
+    etf_stamp = 0
+
+    # US Spot BTC ETF Netflow (chart has ~21 trading days)
+    try:
+        ch = _get("https://api.coinmarketcap.com/data-api/v3/etf/overview/netflow/chart?category=btc&range=30d&convertId=2781")
+        pts = (ch.get("data") or {}).get("points") or []
+        etf_rows = []
+        for p in pts:
+            v = p.get("btcValue") if p.get("btcValue") is not None else p.get("value")
+            if v is None or not p.get("timestamp"):
+                continue
+            ts_s = _ms(p["timestamp"]) if int(p["timestamp"]) > 1e11 else int(p["timestamp"])
+            etf_rows.append((ts_s, float(v)))
+        etf_rows.sort()
+        if etf_rows:
+            put_etf_flows(con, "cmc", etf_rows)
+            etf_stamp = etf_rows[-1][0]
+            extra["etf_stamp"] = etf_stamp
+            extra["etf_1d"] = etf_rows[-1][1]
+            if len(etf_rows) >= 5:
+                extra["etf_5d"] = sum(v for _, v in etf_rows[-5:])
+            if len(etf_rows) >= 20:
+                extra["etf_20d"] = sum(v for _, v in etf_rows[-20:])
+    except Exception as e:
+        notes.append(f"etf: {type(e).__name__}")
+
+    # Market-wide average funding rate
+    try:
+        fr = _get("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/funding-rate/overall?marketCapRange.min=50000000")
+        cur = ((fr.get("data") or {}).get("current") or {}).get("value")
+        if cur is not None:
+            extra["cmc_funding_avg_pct"] = float(cur)
+    except Exception as e:
+        notes.append(f"funding-avg: {type(e).__name__}")
+
+    # Estimated 24h liquidations summary
+    try:
+        ls = _get("https://api.coinmarketcap.com/data-api/v3/liquidations/summary?symbol=BTC").get("data") or {}
+        if ls.get("total") is not None:
+            extra["liq_total"] = float(ls["total"])
+            extra["liq_longs"] = float(ls.get("longs") or 0.0)
+            extra["liq_shorts"] = float(ls.get("shorts") or 0.0)
+            extra["liq_chg_24h"] = float(ls.get("totalChange24h") or 0.0)
+    except Exception as e:
+        notes.append(f"liq-summary: {type(e).__name__}")
+
+    # Estimated liquidation map key levels (24h & 7d) — strictly labeled ESTIMATED
+    for rng, key in [("24h", "liq_map_24h"), ("7d", "liq_map_7d")]:
+        try:
+            lm = _get(
+                "https://api.coinmarketcap.com/data-api/v3/liquidations/map/history"
+                f"?exchangeId=8112&baseId=1&scope=token&convertId=2781&range={rng}"
+            )
+            cards = ((lm.get("data") or {}).get("cards") or {})
+            if rng == "24h":
+                kl = cards.get("keyLevels") or {}
+                ab = cards.get("liquidityAboveBelow") or {}
+                extra["liq_est_above_24h"] = float((kl.get("shorts") or {}).get("level")) if (kl.get("shorts") or {}).get("level") else None
+                extra["liq_est_below_24h"] = float((kl.get("longs") or {}).get("level")) if (kl.get("longs") or {}).get("level") else None
+                a_v = float(ab.get("above") or 0.0)
+                b_v = float(ab.get("below") or 0.0)
+                if a_v + b_v > 0:
+                    extra["liq_est_above_share_pct"] = a_v / (a_v + b_v) * 100.0
+            else:
+                mag = (cards.get("largestMagnetZone") or {}).get("level")
+                extra["liq_est_magnet_7d"] = float(mag) if mag else None
+        except Exception as e:
+            notes.append(f"{key}: {type(e).__name__}")
+
+    return CollectResult("cmc", bool(extra), now_s, len(extra), note="; ".join(notes), extra=extra)
+
+
+# ---------------------------------------------------------------- 4. ON-CHAIN (CoinMetrics)
+
+CM_METRICS = ["CapMVRVCur", "CapMrktCurUSD", "PriceUSD", "AdrActCnt", "IssTotUSD"]
+
+
+def coinmetrics(con, days=400):
+    from store import put_onchain
+    try:
+        url = (
+            "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics"
+            f"?assets=btc&metrics={','.join(CM_METRICS)}&frequency=1d&page_size={days}&sort=time"
+        )
+        d = _get(url)
+        batch = d.get("data", [])
+        counts, stamp = {}, 0
+        for row in batch:
+            ts = calendar.timegm(time.strptime(row["time"][:10], "%Y-%m-%d"))
+            for m in CM_METRICS:
+                if row.get(m) not in (None, ""):
+                    put_onchain(con, m, [(ts, float(row[m]))])
+                    counts[m] = counts.get(m, 0) + 1
+                    stamp = max(stamp, ts)
+        return CollectResult("coinmetrics", bool(counts), stamp, sum(counts.values()), extra={"counts": counts})
+    except Exception as e:
+        return CollectResult("coinmetrics", False, note=f"{type(e).__name__}: {e}")
+
+
+# ---------------------------------------------------------------- 5. STABLECOINS (DefiLlama full history)
+
+def defillama_stablecoins(con):
+    """Full daily peggedUSD stablecoin history -> instant 7D and 30D changes on Day 1."""
+    from store import put_stablecoin_many
+    try:
+        d = _get("https://stablecoins.llama.fi/stablecoincharts/all", timeout=30)
+        rows = []
+        now_s = int(time.time())
+        for item in d[-120:]:
+            ts = int(item["date"])
+            if ts > now_s:
+                continue
+            val = (item.get("totalCirculating") or {}).get("peggedUSD")
+            if isinstance(val, (int, float)) and val > 0:
+                rows.append((ts, float(val)))
+        rows.sort()
+        if not rows:
+            return CollectResult("defillama", False, note="no peggedUSD rows parsed")
+        put_stablecoin_many(con, "peggedUSD", rows)
+        return CollectResult("defillama", True, rows[-1][0], len(rows), extra={"supply_usd": rows[-1][1]})
+    except Exception as e:
+        return CollectResult("defillama", False, note=f"{type(e).__name__}: {e}")
+
+
+# ---------------------------------------------------------------- 6. MACRO (Yahoo same-day + FRED real yield)
+
+YAHOO_MACRO = {
+    "YF_TNX": ("%5ETNX", "US 10Y yield %"),
+    "YF_DXY": ("DX-Y.NYB", "US Dollar Index (DXY)"),
+    "YF_VIX": ("%5EVIX", "VIX"),
+    "YF_SPX": ("%5EGSPC", "S&P 500"),
+}
+
+
+def yahoo_macro(con):
+    """Same-day / latest market-session daily series for 10Y yield, DXY, VIX, and S&P 500."""
+    from store import put_macro
+    got, fails, stamp = 0, [], 0
+    latest_meta = {}
+    for sid, (ticker, _label) in YAHOO_MACRO.items():
+        try:
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?range=4mo&interval=1d"
+            d = _get(url)
+            res = d["chart"]["result"][0]
+            ts_list = res.get("timestamp") or []
+            closes = (res.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
+            rows = []
+            for t, c in zip(ts_list, closes):
+                if t is None or c is None:
+                    continue
+                # Normalize each trading-day bar to UTC date midnight for clean alignment
+                day_ts = (int(t) // 86400) * 86400
+                rows.append((day_ts, float(c)))
+            # Keep last entry per UTC day
+            dedup = {}
+            for dt_s, v in rows:
+                dedup[dt_s] = v
+            clean = sorted(dedup.items())
+            if clean:
+                put_macro(con, sid, clean)
+                got += 1
+                meta_t = int((res.get("meta") or {}).get("regularMarketTime") or clean[-1][0])
+                stamp = max(stamp, min(meta_t, int(time.time())))
+                latest_meta[sid] = {"ts": meta_t, "val": clean[-1][1]}
+            else:
+                fails.append(f"{sid}: empty")
+        except Exception as e:
+            fails.append(f"{sid}: {type(e).__name__}")
+    return CollectResult("yahoo-macro", got > 0, stamp, got, note="; ".join(fails), extra=latest_meta)
+
+
+FRED_SERIES = {
+    "DFII10": "US 10Y real yield %",
+    "DGS10": "US 10Y yield % (FRED)",
+    "DTWEXBGS": "Broad dollar index (FRED)",
+    "VIXCLS": "VIX (FRED)",
+    "SP500": "S&P 500 (FRED)",
+}
+
+
+def fred_macro(con):
+    """Official FRED API (requires free FRED_API_KEY secret) for US 10Y Real Yield + backup macro."""
+    from store import put_macro
+    key = os.environ.get("FRED_API_KEY", "").strip()
+    if not key:
+        return CollectResult("fred", False, note="no FRED_API_KEY set — US 10Y real yield unavailable")
+    got, fails, stamp = 0, [], 0
+    for sid in FRED_SERIES:
+        try:
+            url = (
+                f"https://api.stlouisfed.org/fred/series/observations?series_id={sid}"
+                f"&api_key={key}&file_type=json&sort_order=desc&limit=90"
+            )
+            d = _get(url)
+            rows = []
+            for o in d.get("observations", []):
+                if o["value"] in (".", ""):
+                    continue
+                ts = calendar.timegm(time.strptime(o["date"], "%Y-%m-%d"))
+                rows.append((ts, float(o["value"])))
+            if rows:
+                rows.sort()
+                put_macro(con, sid, rows)
+                got += 1
+                stamp = max(stamp, rows[-1][0])
+            else:
+                fails.append(f"{sid}: empty")
+        except Exception as e:
+            fails.append(f"{sid}: {type(e).__name__}")
+    return CollectResult("fred", got > 0, stamp, got, note="; ".join(fails))

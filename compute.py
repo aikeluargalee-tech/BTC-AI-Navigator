@@ -1,0 +1,254 @@
+"""BTC AI Navigator compute — pure stdlib indicators from stored closed UTC bars.
+
+Every function returns a plain float / dict or None when history is insufficient.
+Zero opinion labels or directional predictions.
+"""
+import math
+
+
+def sma(vals, n):
+    if len(vals) < n:
+        return None
+    return sum(vals[-n:]) / n
+
+
+def ema(vals, n):
+    if len(vals) < n:
+        return None
+    k = 2.0 / (n + 1.0)
+    e = sum(vals[:n]) / n
+    for v in vals[n:]:
+        e = v * k + e * (1.0 - k)
+    return e
+
+
+def _wilder_rma(vals, n):
+    val = sum(vals[:n]) / n
+    for v in vals[n:]:
+        val = (val * (n - 1) + v) / n
+    return val
+
+
+def rsi(closes, n=14):
+    if len(closes) < n + 1:
+        return None
+    gains, losses = [], []
+    for a, b in zip(closes, closes[1:]):
+        d = b - a
+        gains.append(max(d, 0.0))
+        losses.append(max(-d, 0.0))
+    ag = _wilder_rma(gains, n)
+    al = _wilder_rma(losses, n)
+    if al == 0:
+        return 100.0 if ag > 0 else 50.0
+    rs = ag / al
+    return 100.0 - 100.0 / (1.0 + rs)
+
+
+def true_ranges(bars):
+    out = []
+    for i in range(1, len(bars)):
+        h, l = bars[i][2], bars[i][3]
+        pc = bars[i - 1][4]
+        out.append(max(h - l, abs(h - pc), abs(l - pc)))
+    return out
+
+
+def atr(bars, n=14):
+    tr = true_ranges(bars)
+    if len(tr) < n:
+        return None
+    return _wilder_rma(tr, n)
+
+
+def adx(bars, n=14):
+    if len(bars) < 2 * n + 1:
+        return None
+    trs, pdm, ndm = [], [], []
+    for i in range(1, len(bars)):
+        h, l = bars[i][2], bars[i][3]
+        ph, pl, pc = bars[i - 1][2], bars[i - 1][3], bars[i - 1][4]
+        up, dn = h - ph, pl - l
+        pdm.append(up if (up > dn and up > 0) else 0.0)
+        ndm.append(dn if (dn > up and dn > 0) else 0.0)
+        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+
+    def wilder(xs):
+        acc = sum(xs[:n])
+        out = [acc]
+        for x in xs[n:]:
+            acc = acc - acc / n + x
+            out.append(acc)
+        return out
+
+    tr_s, p_s, n_s = wilder(trs), wilder(pdm), wilder(ndm)
+    dxs = []
+    for tr, p, nn in zip(tr_s, p_s, n_s):
+        if tr == 0:
+            dxs.append(0.0)
+            continue
+        pdi, ndi = 100.0 * p / tr, 100.0 * nn / tr
+        if pdi + ndi == 0:
+            dxs.append(0.0)
+            continue
+        dxs.append(100.0 * abs(pdi - ndi) / (pdi + ndi))
+    if len(dxs) < n:
+        return None
+    return _wilder_rma(dxs, n)
+
+
+def realized_vol(closes, n=30):
+    """Annualised stdev of daily log returns, in percent."""
+    if len(closes) < n + 1:
+        return None
+    rets = []
+    for a, b in zip(closes[-n - 1:], closes[-n:]):
+        if a > 0 and b > 0:
+            rets.append(math.log(b / a))
+    if len(rets) < 2:
+        return None
+    mean = sum(rets) / len(rets)
+    var = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)
+    return (var ** 0.5) * (365.0 ** 0.5) * 100.0
+
+
+def realized_vol_percentile(closes, n=30, lookback=365):
+    """Latest n-day RV and its percentile over up to `lookback` rolling daily windows."""
+    if len(closes) < n + 31:
+        return realized_vol(closes, n), None
+    start = max(n + 1, len(closes) - lookback)
+    rvs = []
+    for end in range(start, len(closes) + 1):
+        rv = realized_vol(closes[:end], n)
+        if rv is not None:
+            rvs.append(rv)
+    if len(rvs) < 30:
+        return (rvs[-1] if rvs else None), None
+    cur = rvs[-1]
+    pct = 100.0 * sum(1 for x in rvs if x <= cur) / len(rvs)
+    return cur, pct
+
+
+def pct_change(series, periods=30):
+    if len(series) < periods + 1:
+        return None
+    old, new = series[-periods - 1][1], series[-1][1]
+    if not old:
+        return None
+    return (new / old - 1.0) * 100.0
+
+
+def percentile_of(series, value, min_points=30):
+    vals = [v for _, v in series if v is not None]
+    if len(vals) < min_points or value is None:
+        return None
+    below = sum(1 for v in vals if v <= value)
+    return 100.0 * below / len(vals)
+
+
+def correlation(xs, ys, min_points=20):
+    n = min(len(xs), len(ys))
+    if n < min_points:
+        return None
+    xs, ys = xs[-n:], ys[-n:]
+    mx, my = sum(xs) / n, sum(ys) / n
+    cov = sum((a - mx) * (b - my) for a, b in zip(xs, ys))
+    vx = sum((a - mx) ** 2 for a in xs) ** 0.5
+    vy = sum((b - my) ** 2 for b in ys) ** 0.5
+    if vx == 0 or vy == 0:
+        return None
+    return cov / (vx * vy)
+
+
+def rolling_vwap(bars, n):
+    """Exact VWAP over last n closed bars. Uses quote_vol if available, else typical price * vol."""
+    if len(bars) < n:
+        return None
+    window = bars[-n:]
+    tot_v = sum(b[5] for b in window)
+    if tot_v <= 0:
+        return None
+    tot_qv = sum(b[6] for b in window if len(b) >= 7)
+    if tot_qv > 0:
+        return tot_qv / tot_v
+    tot_tpv = sum(((b[2] + b[3] + b[4]) / 3.0) * b[5] for b in window)
+    return tot_tpv / tot_v
+
+
+def volume_profile(bars, bin_size=100.0, va_pct=0.70):
+    """Compute POC, VAH, VAL (70% value area) from closed bars using uniform bar-range distribution."""
+    if len(bars) < 24:
+        return None
+    bins = {}
+    for b in bars:
+        hi, lo, vol = b[2], b[3], b[5]
+        if vol <= 0 or hi < lo:
+            continue
+        b_lo = int(math.floor(lo / bin_size))
+        b_hi = int(math.floor(hi / bin_size))
+        n_bins = b_hi - b_lo + 1
+        per_bin = vol / n_bins
+        for idx in range(b_lo, b_hi + 1):
+            bins[idx] = bins.get(idx, 0.0) + per_bin
+    if not bins:
+        return None
+    total_vol = sum(bins.values())
+    if total_vol <= 0:
+        return None
+    poc_idx = max(bins, key=lambda k: bins[k])
+    sorted_keys = sorted(bins.keys())
+    pos = sorted_keys.index(poc_idx)
+    lo_i = pos
+    hi_i = pos
+    acc = bins[poc_idx]
+    target = total_vol * va_pct
+    while acc < target and (lo_i > 0 or hi_i < len(sorted_keys) - 1):
+        up_v = bins[sorted_keys[hi_i + 1]] if hi_i + 1 < len(sorted_keys) else -1.0
+        dn_v = bins[sorted_keys[lo_i - 1]] if lo_i - 1 >= 0 else -1.0
+        if up_v >= dn_v and hi_i + 1 < len(sorted_keys):
+            hi_i += 1
+            acc += up_v
+        elif lo_i - 1 >= 0:
+            lo_i -= 1
+            acc += dn_v
+        else:
+            break
+    return {
+        "poc": (poc_idx + 0.5) * bin_size,
+        "vah": (sorted_keys[hi_i] + 1.0) * bin_size,
+        "val": sorted_keys[lo_i] * bin_size,
+        "bin_size": bin_size,
+        "bars": len(bars),
+    }
+
+
+def swing_pivots(bars, left=2, right=2):
+    """Pure geometric fractal swing highs and lows from closed bars.
+    Returns (recent_highs, recent_lows) as [(ts, price)] oldest->newest.
+    """
+    highs, lows = [], []
+    if len(bars) < left + right + 1:
+        return highs, lows
+    for i in range(left, len(bars) - right):
+        hi = bars[i][2]
+        lo = bars[i][3]
+        if all(hi >= bars[j][2] for j in range(i - left, i + right + 1) if j != i) and any(
+            hi > bars[j][2] for j in range(i - left, i + right + 1) if j != i
+        ):
+            highs.append((bars[i][0], hi))
+        if all(lo <= bars[j][3] for j in range(i - left, i + right + 1) if j != i) and any(
+            lo < bars[j][3] for j in range(i - left, i + right + 1) if j != i
+        ):
+            lows.append((bars[i][0], lo))
+    return highs[-4:], lows[-4:]
+
+
+def spot_cvd(bars, n):
+    """Net spot taker delta (BTC) over last n closed bars when taker_buy_vol is present."""
+    if len(bars) < n:
+        return None
+    window = bars[-n:]
+    if not all(len(b) >= 8 and b[7] > 0 for b in window):
+        return None
+    # delta = buy - sell = buy - (total - buy) = 2*buy - total
+    return sum(2.0 * b[7] - b[5] for b in window)
