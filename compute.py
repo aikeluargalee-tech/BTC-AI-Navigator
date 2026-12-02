@@ -175,8 +175,23 @@ def rolling_vwap(bars, n):
     return tot_tpv / tot_v
 
 
+def anchored_vwap(bars, anchor_ts):
+    """Exact VWAP anchored from anchor_ts (inclusive) through the latest closed bar."""
+    window = [b for b in bars if b[0] >= anchor_ts]
+    if len(window) < 2:
+        return None
+    tot_v = sum(b[5] for b in window)
+    if tot_v <= 0:
+        return None
+    tot_qv = sum(b[6] for b in window if len(b) >= 7)
+    if tot_qv > 0:
+        return tot_qv / tot_v
+    tot_tpv = sum(((b[2] + b[3] + b[4]) / 3.0) * b[5] for b in window)
+    return tot_tpv / tot_v
+
+
 def volume_profile(bars, bin_size=100.0, va_pct=0.70):
-    """Compute POC, VAH, VAL (70% value area) from closed bars using uniform bar-range distribution."""
+    """Compute POC, VAH, VAL (70% value area), and interior HVN/LVN zones from closed bars."""
     if len(bars) < 24:
         return None
     bins = {}
@@ -213,10 +228,39 @@ def volume_profile(bars, bin_size=100.0, va_pct=0.70):
             acc += dn_v
         else:
             break
+
+    # Identify top 2 secondary HVNs and top 2 interior LVNs separated by >= 5 bins ($500)
+    min_sep = max(3, int(round(500.0 / bin_size)))
+    val_key = sorted_keys[lo_i]
+    vah_key = sorted_keys[hi_i]
+    inner_keys = [k for k in sorted_keys if val_key < k < vah_key]
+
+    hvns = []
+    for k in sorted(sorted_keys, key=lambda x: -bins[x]):
+        if abs(k - poc_idx) < min_sep:
+            continue
+        if any(abs(k - h) < min_sep for h in hvns):
+            continue
+        hvns.append(k)
+        if len(hvns) >= 2:
+            break
+
+    lvns = []
+    for k in sorted(inner_keys, key=lambda x: bins[x]):
+        if abs(k - poc_idx) < min_sep:
+            continue
+        if any(abs(k - l) < min_sep for l in lvns):
+            continue
+        lvns.append(k)
+        if len(lvns) >= 2:
+            break
+
     return {
         "poc": (poc_idx + 0.5) * bin_size,
-        "vah": (sorted_keys[hi_i] + 1.0) * bin_size,
-        "val": sorted_keys[lo_i] * bin_size,
+        "vah": (vah_key + 1.0) * bin_size,
+        "val": val_key * bin_size,
+        "hvns": sorted((k + 0.5) * bin_size for k in hvns),
+        "lvns": sorted((k + 0.5) * bin_size for k in lvns),
         "bin_size": bin_size,
         "bars": len(bars),
     }

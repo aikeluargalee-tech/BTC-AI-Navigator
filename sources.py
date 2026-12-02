@@ -465,6 +465,30 @@ def deribit_derivs(con):
             extra["expiry"] = near
             if near_dte is not None:
                 extra["dte"] = near_dte
+
+            # Aggregate upcoming option expiry OI (next 14 days + largest overall expiry) — zero extra API calls
+            oi_by_exp = {}
+            for r in rows:
+                ex = r["instrument_name"].split("-")[1]
+                oi_by_exp[ex] = oi_by_exp.get(ex, 0.0) + float(r.get("open_interest") or 0.0)
+            upcoming = []
+            for ex in expiries:
+                try:
+                    ex_ts = calendar.timegm(time.strptime(ex, "%d%b%y")) + 8 * 3600
+                    dte_v = (ex_ts - now_s) / 86400.0
+                    if 0.0 < dte_v <= 14.5:
+                        upcoming.append((ex, round(dte_v, 1), round(oi_by_exp.get(ex, 0.0))))
+                except ValueError:
+                    continue
+            upcoming.sort(key=lambda x: -x[2])
+            extra["upcoming_expiries"] = upcoming[:3]
+            if oi_by_exp:
+                top_ex = max(oi_by_exp, key=lambda k: oi_by_exp[k])
+                try:
+                    top_dte = round((calendar.timegm(time.strptime(top_ex, "%d%b%y")) + 8 * 3600 - now_s) / 86400.0, 1)
+                except ValueError:
+                    top_dte = None
+                extra["largest_expiry"] = (top_ex, top_dte, round(oi_by_exp[top_ex]))
     except Exception as e:
         notes.append(f"options: {type(e).__name__}")
 

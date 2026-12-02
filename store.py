@@ -49,6 +49,9 @@ CREATE TABLE IF NOT EXISTS builds (
 CREATE TABLE IF NOT EXISTS meta_kv (
   key TEXT PRIMARY KEY, value TEXT
 );
+CREATE TABLE IF NOT EXISTS snapshots (
+  ts INTEGER PRIMARY KEY, data TEXT
+);
 """
 
 
@@ -188,6 +191,31 @@ def get_pack_no(con):
 def set_pack_no(con, n):
     con.execute("INSERT OR REPLACE INTO meta_kv VALUES ('pack_no', ?)", (str(int(n)),))
     con.commit()
+
+
+def put_snapshot(con, ts, payload_dict):
+    import json as _json
+    con.execute(
+        "INSERT OR REPLACE INTO snapshots VALUES (?, ?)",
+        (int(ts), _json.dumps(payload_dict, separators=(",", ":"))),
+    )
+    con.commit()
+
+
+def get_snapshots(con, since_ts=0):
+    """Returns [(ts, dict)] ascending by ts."""
+    import json as _json
+    rows = con.execute(
+        "SELECT ts, data FROM snapshots WHERE ts >= ? ORDER BY ts ASC",
+        (int(since_ts),),
+    ).fetchall()
+    out = []
+    for ts, raw in rows:
+        try:
+            out.append((ts, _json.loads(raw)))
+        except Exception:
+            continue
+    return out
 
 
 def series(con, table, key_col, key_val, value_col, order="ASC", limit=None):

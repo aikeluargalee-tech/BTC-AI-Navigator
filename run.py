@@ -22,8 +22,8 @@ import pack  # noqa: E402
 import sources  # noqa: E402
 import store  # noqa: E402
 
-PROMPT_FILE = ROOT / "prompts" / "btc-ai-trading-navigator-v1.0.md"
-PROMPT_VERSION = "navigator v1.0"
+PROMPT_FILE = ROOT / "prompts" / "btc-ai-trading-navigator-v1.1.md"
+PROMPT_VERSION = "navigator v1.1"
 DB_PATH = ROOT / "navigator.db"
 
 
@@ -104,6 +104,8 @@ def main():
 
     if not rebuild_only:
         store.set_pack_no(con, pack_no)
+        if meta.get("snapshot"):
+            store.put_snapshot(con, now_ts, meta["snapshot"])
     store.record_build(con, now_ts, "COMPLETE" if meta["complete"] else "PARTIAL", len(combined_md), f"pack {pack_no}")
     con.close()
 
