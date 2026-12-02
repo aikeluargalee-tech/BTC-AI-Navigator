@@ -12,17 +12,17 @@ An AI-led, questionnaire-driven, evidence-based decision-support framework for b
 
 [`index.html`](index.html) automatically assembles a single copy-ready pack in **data-first, prompt-second** order:
 
-1. **Live BTC Data Pack (Top):** Fetches the latest standardised BTC data pack from [`btc-monocle`](https://github.com/aikeluargalee-tech/btc-monocle) (`pack.md` + `pack.json`) and **removes `btc-monocle`'s top prompt**, keeping only `# PACK · ...` and all standardised data metrics.
+1. **Live BTC Data Pack (Top):** Fetches the latest standardised, self-collected BTC data pack from [`btc-hermit`](https://github.com/aikeluargalee-tech/btc-hermit) (`pack.md` + `pack.json` — collected directly from OKX, Coinbase, Kraken, Deribit, DefiLlama, CoinMetrics, and FRED) and **removes `btc-hermit`'s top prompt**, keeping only `# PACK · ...` and all standardised data metrics.
 2. **BTC AI Trading Navigator Prompt (Bottom):** Appends [`prompts/btc-ai-trading-navigator-v1.0.md`](prompts/btc-ai-trading-navigator-v1.0.md) verbatim after a `---` separator.
 3. **One-Click Copy:** Click **Copy Pack** and paste into ChatGPT, Gemini, or DeepSeek so the AI reads the data metrics first and then independently executes Stages 1–3.
-4. **On-Demand Rebuild:** Click **Refresh ⇢ rebuild** to open [`btc-monocle`'s build workflow](https://github.com/aikeluargalee-tech/btc-monocle/actions/workflows/build.yml) (data also rebuilds automatically every hour at `:07 UTC`).
+4. **On-Demand Rebuild:** Click **Refresh ⇢ rebuild** to open [`btc-hermit`'s build workflow](https://github.com/aikeluargalee-tech/btc-hermit/actions/workflows/build.yml) (~18s self-contained build refreshing all live sections at once; also runs automatically every hour at `:11 UTC`).
 
 ---
 
 ## Architecture & Workflow
 
 ### 1. Market data pack
-Your **Hermes Intelligence Desk** / [`btc-monocle`](https://github.com/aikeluargalee-tech/btc-monocle) produces the standardised BTC data pack.
+Your self-reliant **Hermes / [`btc-hermit`](https://github.com/aikeluargalee-tech/btc-hermit)** engine produces the standardised BTC data pack directly from primary exchanges and feeds.
 
 ### 2. BTC AI Trading Navigator
 Open https://aikeluargalee-tech.github.io/BTC-AI-Navigator/, click **Copy Pack**, and paste the combined pack (data metrics first + [`prompts/btc-ai-trading-navigator-v1.0.md`](prompts/btc-ai-trading-navigator-v1.0.md) at the bottom) into ChatGPT, Gemini or DeepSeek.
@@ -37,7 +37,7 @@ Review its recommendation and manually execute your BTC/USDT spot limit orders w
 
 ## Operating Procedure
 
-1. Hermes / `btc-monocle` generates the latest standardised BTC data pack.
+1. `btc-hermit` generates the latest standardised BTC data pack.
 2. You copy the complete data-first pack + BTC AI Trading Navigator prompt from the webpage and paste it into your chosen AI.
 3. The AI independently completes all three stages.
 4. You receive the completed questionnaire, trading scenarios and final decision.
@@ -56,7 +56,7 @@ Keep the Navigator prompt version fixed during comparisons. Update the data pack
 
 ```text
 BTC-AI-Navigator/
-├── index.html                                 # Live webpage (data first from btc-monocle, Navigator prompt bottom)
+├── index.html                                 # Live webpage (data first from btc-hermit, Navigator prompt bottom)
 ├── README.md                                  # Operating procedure & workflow overview
 ├── prompts/
 │   └── btc-ai-trading-navigator-v1.0.md       # Master prompt (Version 1.0) — single source of truth
