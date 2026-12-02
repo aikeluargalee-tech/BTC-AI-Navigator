@@ -1,7 +1,7 @@
-# PACK · built 2026-12-02 14:37:09 UTC / 2026-12-02 22:37:09 SGT · navigator v1.0 · COMPLETE
+# PACK · built 2026-12-02 15:38:09 UTC / 2026-12-02 23:38:09 SGT · navigator v1.0 · COMPLETE
 
 ## SOURCES
-- structure 2026-12-02 13:00:00 UTC / 2026-12-02 21:00:00 SGT OK · spot_flow 2026-12-02 14:37:06 UTC / 2026-12-02 22:37:06 SGT OK · derivs 2026-12-02 14:37:07 UTC / 2026-12-02 22:37:07 SGT OK · onchain 2026-12-01 00:00:00 UTC / 2026-12-01 08:00:00 SGT OK · flows 2026-12-02 00:00:00 UTC / 2026-12-02 08:00:00 SGT OK · macro 2026-12-02 14:37:07 UTC / 2026-12-02 22:37:07 SGT OK
+- structure 2026-12-02 14:00:00 UTC / 2026-12-02 22:00:00 SGT OK · spot_flow 2026-12-02 15:38:06 UTC / 2026-12-02 23:38:06 SGT OK · derivs 2026-12-02 15:38:07 UTC / 2026-12-02 23:38:07 SGT OK · onchain 2026-12-01 00:00:00 UTC / 2026-12-01 08:00:00 SGT OK · flows 2026-12-02 00:00:00 UTC / 2026-12-02 08:00:00 SGT OK · macro 2026-12-02 15:38:07 UTC / 2026-12-02 23:38:07 SGT OK
 
 ## FLAGS
 - Every indicator uses CLOSED UTC bars only; forming candles are excluded
@@ -9,7 +9,7 @@
 - Two paid-only on-chain pillars (real-time SOPR and exchange netflow) remain declared as gaps — not zeros
 
 ## 1 STRUCTURE · own closed UTC klines · 1D / 4H / 1H
-- Primary closed-bar venue: binance BTCUSDT (stored: 449 1D / 300 4H / 752 1H bars)
+- Primary closed-bar venue: binance BTCUSDT (stored: 449 1D / 300 4H / 753 1H bars)
 - Last closed 1D close: $59,696.32 · bar 2026-12-01 00:00:00 UTC / 2026-12-01 08:00:00 SGT
 - SMA50 / SMA200 / EMA21 (1D): $72,493.75 / $71,464.37 / $63,479.03
 - Distance to SMA200 / EMA21 (1D): -16.47% / -5.96%
@@ -21,30 +21,30 @@
 - Observed 4H range (20 closed bars): $57,873.00 – $61,500.00 · close position 59%
 - Observed 4H range (60 closed bars / 10d): $57,300.38 – $64,603.12 · close position 37%
 - Observed 4H swing pivots (last 60 closed bars): highs [$62,249, $61,000, $61,500] · lows [$58,237, $57,873, $59,501]
-- Last closed 1H close: $59,846.77 (bar 2026-12-02 13:00:00 UTC / 2026-12-02 21:00:00 SGT) · ATR14 $431.75
-- Rolling VWAP (DERIVED from closed 1H bars): 7D $59,988.50 (-0.24%) · 30D $65,414.64 (-8.51%)
-- Volume Profile 30D (DERIVED from 720 closed 1H bars, $100 bins, 70% VA): POC $59,850 · VAH $68,000 · VAL $55,500
+- Last closed 1H close: $59,607.53 (bar 2026-12-02 14:00:00 UTC / 2026-12-02 22:00:00 SGT) · ATR14 $450.52
+- Rolling VWAP (DERIVED from closed 1H bars): 7D $60,015.41 (-0.68%) · 30D $65,379.45 (-8.83%)
+- Volume Profile 30D (DERIVED from 720 closed 1H bars, $100 bins, 70% VA): POC $59,850 · VAH $67,700 · VAL $55,500
 
 ## 2 SPOT LIQUIDITY & ORDER FLOW · executed volume + live L2 books
-- Live spot venues (AGREE, spread 0.12% @ 2026-12-02 14:37:06 UTC / 2026-12-02 22:37:06 SGT): binance $59,466.01 · coinbase $59,401.93 · kraken $59,407.20 · okx $59,471.30
-- Coinbase premium (Coinbase USD vs binance USDT, live): -64.08 USD (-10.78 bps)
-- Executed Spot CVD (MEASURED Binance BTCUSDT closed UTC bars): 24H +1,969 BTC · 7D +4,639 BTC · 30D -2,423 BTC
+- Live spot venues (AGREE, spread 0.12% @ 2026-12-02 15:38:06 UTC / 2026-12-02 23:38:06 SGT): binance $59,428.65 · coinbase $59,357.15 · kraken $59,369.80 · okx $59,424.70
+- Coinbase premium (Coinbase USD vs binance USDT, live): -71.50 USD (-12.03 bps)
+- Executed Spot CVD (MEASURED Binance BTCUSDT closed UTC bars): 24H +2,099 BTC · 7D +4,945 BTC · 30D -2,423 BTC
 - Last closed 1D Spot Taker Buy Ratio (Binance): 55.93% (net +2,777 BTC on 2026-12-01)
-- Visible L2 Order-Book Depth (coinbase+okx+kraken REST snapshot — visible resting book only): ±0.5%: bid 387 vs ask 301 BTC (imbalance +12.4%) | ±1.0%: bid 565 vs ask 503 BTC (imbalance +5.8%) | ±2.0%: bid 737 vs ask 548 BTC (imbalance +14.7%)
-- Largest visible resting levels within ±3%: bid $58,000 (128.7 BTC on coinbase) · ask $59,767 (61.4 BTC on coinbase)
+- Visible L2 Order-Book Depth (coinbase+okx+kraken REST snapshot — visible resting book only): ±0.5%: bid 475 vs ask 392 BTC (imbalance +9.6%) | ±1.0%: bid 673 vs ask 595 BTC (imbalance +6.1%) | ±2.0%: bid 847 vs ask 657 BTC (imbalance +12.6%)
+- Largest visible resting levels within ±3%: bid $58,000 (128.6 BTC on coinbase) · ask $59,774 (71.6 BTC on coinbase)
 
 ## 3 DERIVATIVES & POSITIONING · OKX + Deribit + CMC
-- Funding rate (8h): OKX +0.0100% (ann +10.9%) · Deribit +0.0042% (ann +4.6%)
-- OKX funding percentile: 100.0/100 (104 8h samples ≈ 35 days)
-- Perpetual Open Interest: OKX 34,199 BTC ($2.03B) · Deribit 14,080 BTC ($836.44M)
-- OKX OI change: 4H +361 BTC (+1.07%) · 24H +60 BTC (+0.18%)
-- Perp basis: OKX perp vs OKX spot -0.056% (perp $59,448.40) · Deribit perp vs index +0.004%
+- Funding rate (8h): OKX +0.0074% (ann +8.1%) · Deribit +0.0037% (ann +4.0%)
+- OKX funding percentile: 69.5/100 (105 8h samples ≈ 35 days)
+- Perpetual Open Interest: OKX 34,319 BTC ($2.04B) · Deribit 14,001 BTC ($831.12M)
+- OKX OI change: 4H +570 BTC (+1.69%) · 24H +269 BTC (+0.79%)
+- Perp basis: OKX perp vs OKX spot -0.046% (perp $59,400.10) · Deribit perp vs index +0.018%
 - Perp CVD (MEASURED OKX BTC-USDT-SWAP closed UTC days): 7D +2,340 BTC · 30D -41,253 BTC
-- OKX top-trader L/S account ratio (4H): 1.95 (66.1% long accounts)
-- Deribit DVOL (30d implied vol): 48.83% (91.2th pct of 251d) · variance premium (DVOL − RV30d) +3.33 vol pts
-- Deribit options (5DEC26 expiry): ATM IV 48.9% · wing IV spread (0.75x put − 1.25x call, not delta-based): +7.7 vol pts · total option OI 372,780 contracts
-- Liquidations 24H (ESTIMATED CMC aggregate): $243.3M (longs $138.1M / 57% · shorts $105.3M · 24H -28.3%)
-- Liquidation map key levels (ESTIMATED model, NOT order-book liquidity): 24H shorts cluster ~$60,062 · 24H longs cluster ~$57,688 · 7D magnet ~$63,421 · 39.3% above spot
+- OKX top-trader L/S account ratio (4H): 1.99 (66.5% long accounts)
+- Deribit DVOL (30d implied vol): 49.68% (92.4th pct of 251d) · variance premium (DVOL − RV30d) +4.18 vol pts
+- Deribit options (5DEC26 expiry): ATM IV 47.6% · wing IV spread (0.75x put − 1.25x call, not delta-based): +9.5 vol pts · total option OI 373,211 contracts
+- Liquidations 24H (ESTIMATED CMC aggregate): $229.3M (longs $134.0M / 58% · shorts $95.3M · 24H -33.8%)
+- Liquidation map key levels (ESTIMATED model, NOT order-book liquidity): 24H shorts cluster ~$60,062 · 24H longs cluster ~$58,812 · 7D magnet ~$63,421 · 37.1% above spot
 
 ## 4 ON-CHAIN & VALUATION · CoinMetrics · daily
 - Price (CoinMetrics 1D, as of 2026-12-01): $59,596.64 · 30d -23.7%
