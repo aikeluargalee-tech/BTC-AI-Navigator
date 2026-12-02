@@ -229,14 +229,45 @@ def volume_profile(bars, bin_size=100.0, va_pct=0.70):
         else:
             break
 
-    # Identify top 2 secondary HVNs and top 2 interior LVNs separated by >= 5 bins ($500)
-    min_sep = max(3, int(round(500.0 / bin_size)))
+    # Identify true macro local-peak HVNs and local-valley LVNs (plateau-aware, 7-bin triangular smooth)
+    min_sep = max(8, int(round(1000.0 / bin_size)))
     val_key = sorted_keys[lo_i]
     vah_key = sorted_keys[hi_i]
-    inner_keys = [k for k in sorted_keys if val_key < k < vah_key]
+    min_k, max_k = sorted_keys[0], sorted_keys[-1]
+    dense = [bins.get(k, 0.0) for k in range(min_k, max_k + 1)]
+    n_d = len(dense)
+    weights = (1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0)
+    smooth = []
+    for i in range(n_d):
+        acc_w, acc_v = 0.0, 0.0
+        for offset, w in enumerate(weights, -3):
+            j = min(max(i + offset, 0), n_d - 1)
+            acc_v += dense[j] * w
+            acc_w += w
+        smooth.append(acc_v / acc_w)
+
+    # Collapse contiguous equal values into plateaus (start_i, end_i, val) so flat tops/bottoms are caught
+    runs = []
+    s_i = 0
+    for i in range(1, n_d + 1):
+        if i == n_d or abs(smooth[i] - smooth[s_i]) > 1e-12:
+            runs.append((s_i, i - 1, smooth[s_i]))
+            s_i = i
+
+    peak_keys = []
+    valley_keys = []
+    for r_idx in range(1, len(runs) - 1):
+        st_i, en_i, val = runs[r_idx]
+        left_v = runs[r_idx - 1][2]
+        right_v = runs[r_idx + 1][2]
+        mid_k = min_k + (st_i + en_i) // 2
+        if val > left_v and val > right_v:
+            peak_keys.append((mid_k, val))
+        elif val < left_v and val < right_v and val_key < mid_k < vah_key:
+            valley_keys.append((mid_k, val))
 
     hvns = []
-    for k in sorted(sorted_keys, key=lambda x: -bins[x]):
+    for k, _ in sorted(peak_keys, key=lambda x: -x[1]):
         if abs(k - poc_idx) < min_sep:
             continue
         if any(abs(k - h) < min_sep for h in hvns):
@@ -246,7 +277,7 @@ def volume_profile(bars, bin_size=100.0, va_pct=0.70):
             break
 
     lvns = []
-    for k in sorted(inner_keys, key=lambda x: bins[x]):
+    for k, _ in sorted(valley_keys, key=lambda x: x[1]):
         if abs(k - poc_idx) < min_sep:
             continue
         if any(abs(k - l) < min_sep for l in lvns):

@@ -88,6 +88,8 @@ def main():
         _, extras = collect_all(con)
 
     now_ts = int(time.time())
+    if not rebuild_only:
+        store.prune_old(con, now_ts)
     cur_no = store.get_pack_no(con)
     pack_no = max(1, cur_no) if rebuild_only else (cur_no + 1)
 

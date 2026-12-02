@@ -301,15 +301,15 @@ def okx_derivs(con):
     stamp = 0
     now_s = int(time.time())
 
-    # Current funding + up to 300 historical 8h funding samples (~100 days!)
+    # Current funding (live) + up to 300 settled 8h funding intervals (~100 days!)
     try:
         f_cur = _get("https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP")["data"][0]
         fr_cur = float(f_cur["fundingRate"]) * 100.0
         fts = min(_ms(f_cur.get("ts") or now_s * 1000), now_s)
 
-        existing_n = con.execute("SELECT COUNT(*) FROM funding WHERE venue='okx'").fetchone()[0]
+        existing_n = con.execute("SELECT COUNT(*) FROM funding WHERE venue='okx' AND (ts % 28800)=0").fetchone()[0]
         pages = 3 if existing_n < 270 else 1
-        f_rows = [(fts, fr_cur)]
+        f_rows = []
         after_ms = None
         for _ in range(pages):
             url = "https://www.okx.com/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=100"
@@ -319,13 +319,16 @@ def okx_derivs(con):
             if not batch:
                 break
             for r in batch:
-                f_rows.append((min(_ms(r["fundingTime"]), now_s), float(r["fundingRate"]) * 100.0))
+                ts_settled = _ms(r["fundingTime"])
+                if ts_settled <= now_s and (ts_settled % 28800) == 0:
+                    f_rows.append((ts_settled, float(r["fundingRate"]) * 100.0))
             oldest = min(int(r["fundingTime"]) for r in batch)
             if oldest == after_ms:
                 break
             after_ms = oldest
 
-        put_funding_many(con, "okx", "BTC-USDT-SWAP", f_rows)
+        if f_rows:
+            put_funding_many(con, "okx", "BTC-USDT-SWAP", f_rows)
         extra["funding_pct"] = fr_cur
         stamp = max(stamp, fts)
     except Exception as e:
@@ -416,13 +419,26 @@ def deribit_derivs(con):
     except Exception as e:
         notes.append(f"perp: {type(e).__name__}")
 
-    # Options summary (ATM IV, 0.75x put - 1.25x call wing spread, total option OI)
+    # Options summary (ATM IV, 0.75x put - 1.25x call wing spread, full option OI across all strikes)
     try:
         idx = _get("https://www.deribit.com/api/v2/public/get_index_price?index_name=btc_usd")
         spot = float(idx["result"]["index_price"])
         bs = _get("https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option")
+        all_opt = bs.get("result") or []
+
+        # Aggregate OI across ALL option instruments first (including deep ITM/OTM rows without mark_iv)
+        total_oi_contracts = 0.0
+        oi_by_exp = {}
+        for r in all_opt:
+            parts = str(r.get("instrument_name", "")).split("-")
+            if len(parts) < 4:
+                continue
+            oi_c = float(r.get("open_interest") or 0.0)
+            total_oi_contracts += oi_c
+            oi_by_exp[parts[1]] = oi_by_exp.get(parts[1], 0.0) + oi_c
+
         rows = []
-        for r in bs["result"]:
+        for r in all_opt:
             if not r.get("mark_iv"):
                 continue
             parts = str(r.get("instrument_name", "")).split("-")
@@ -461,18 +477,15 @@ def deribit_derivs(con):
             call_w = min(near_rows, key=lambda r: abs(r["strike"] - spot * 1.25) + (0 if r["instrument_name"].endswith("C") else 1e9))
             extra["atm_iv"] = float(atm["mark_iv"])
             extra["wing_skew"] = float(put_w["mark_iv"]) - float(call_w["mark_iv"])
-            extra["oi_contracts"] = sum(float(r.get("open_interest") or 0.0) for r in rows)
+            extra["oi_contracts"] = total_oi_contracts
             extra["expiry"] = near
             if near_dte is not None:
                 extra["dte"] = near_dte
 
-            # Aggregate upcoming option expiry OI (next 14 days + largest overall expiry) — zero extra API calls
-            oi_by_exp = {}
-            for r in rows:
-                ex = r["instrument_name"].split("-")[1]
-                oi_by_exp[ex] = oi_by_exp.get(ex, 0.0) + float(r.get("open_interest") or 0.0)
+            # Top 3 upcoming expiries within 14.5 days by OI, displayed in chronological DTE order
+            all_expiries = sorted(oi_by_exp.keys(), key=_exp_key)
             upcoming = []
-            for ex in expiries:
+            for ex in all_expiries:
                 try:
                     ex_ts = calendar.timegm(time.strptime(ex, "%d%b%y")) + 8 * 3600
                     dte_v = (ex_ts - now_s) / 86400.0
@@ -481,7 +494,7 @@ def deribit_derivs(con):
                 except ValueError:
                     continue
             upcoming.sort(key=lambda x: -x[2])
-            extra["upcoming_expiries"] = upcoming[:3]
+            extra["upcoming_expiries"] = sorted(upcoming[:3], key=lambda x: x[1])
             if oi_by_exp:
                 top_ex = max(oi_by_exp, key=lambda k: oi_by_exp[k])
                 try:

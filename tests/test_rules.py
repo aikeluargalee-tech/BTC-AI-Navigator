@@ -1,8 +1,9 @@
-"""Integrity & honesty rules for BTC AI Navigator. Fails CI rather than warning."""
+"""Integrity, accuracy, and honesty rules for BTC AI Navigator. Fails CI rather than warning."""
 import json
 import pathlib
 import re
 import sys
+import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -43,7 +44,7 @@ def test_data_first_prompt_second():
     assert re.match(r"^# PACK \d+ ·", text), "pack.md must start directly with '# PACK <N> ·' (no top prompt)"
     assert "\n\n---\n\n# BTC AI Trading Navigator\n" in text, "Navigator prompt must appear after data section"
     assert text.strip().endswith("If no attractive opportunity exists, NO TRADE is the correct answer."), (
-        "pack.md must end with the verbatim Navigator v1.0 prompt"
+        "pack.md must end with the verbatim Navigator prompt"
     )
 
 
@@ -90,6 +91,63 @@ def test_pack_deterministic():
     md2, _ = _pack.build(con, {}, now_ts=1796210000, pack_no=1)
     con.close()
     assert md1 == md2, "pack.build() is not deterministic"
+
+
+def test_okx_funding_settled_8h_only():
+    """OKX funding rows in navigator.db must be pure settled 8h intervals (ts % 28800 == 0)."""
+    db = ROOT / "navigator.db"
+    if not db.exists():
+        return
+    import store as _store
+    con = _store.connect(str(db))
+    bad = con.execute("SELECT ts FROM funding WHERE venue='okx' AND (ts % 28800) != 0").fetchall()
+    con.close()
+    assert not bad, f"Non-8h OKX funding timestamps polluting distribution: {bad[:5]}"
+
+
+def test_store_upsert_and_rolling_limit():
+    """Daily/intraday series must overwrite preliminary ticks and series(limit=N) must return newest N ascending."""
+    import store as _store
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "test.db"))
+        _store.put_macro(con, "YF_DXY", [(1000, 104.10)])
+        _store.put_macro(con, "YF_DXY", [(1000, 104.85)])
+        _store.put_etf_flows(con, "cmc", [(2000, -100.0)])
+        _store.put_etf_flows(con, "cmc", [(2000, -320.5)])
+        assert _store.series(con, "macro", "series_id", "YF_DXY", "value") == [(1000, 104.85)], "macro upsert failed"
+        assert _store.series(con, "etf_flows", "source", "cmc", "netflow_usd") == [(2000, -320.5)], "etf upsert failed"
+
+        _store.put_funding_many(con, "okx", "BTC-USDT-SWAP", [(i * 28800, float(i)) for i in range(1, 11)])
+        last3 = _store.series(con, "funding", "venue", "okx", "rate_pct", order="ASC", limit=3)
+        assert [v for _, v in last3] == [8.0, 9.0, 10.0], f"series(limit=3) returned oldest instead of newest: {last3}"
+        con.close()
+
+
+def test_volume_profile_true_extrema():
+    """Unimodal bell must not invent shoulder HVNs; bimodal profile must find secondary peak + valley LVN."""
+    import compute as _compute
+
+    # 1. Pure unimodal bell centered at $60,050 across 30 bars
+    unimodal = []
+    for i in range(30):
+        # Concentrated around 60,000, tapering smoothly outward
+        unimodal.append((i * 3600, 60000.0, 60200.0, 59900.0, 60050.0, 100.0))
+        unimodal.append((i * 3600 + 1, 60000.0, 61000.0, 59000.0, 60050.0, 40.0))
+        unimodal.append((i * 3600 + 2, 60000.0, 62000.0, 58000.0, 60050.0, 20.0))
+    vp1 = _compute.volume_profile(unimodal, bin_size=100.0)
+    assert vp1 is not None
+    assert vp1["hvns"] == [], f"Unimodal profile invented fake shoulder HVNs: {vp1['hvns']}"
+
+    # 2. Bimodal profile: heavy cluster around $58,000 and primary cluster around $62,000, thin air pocket at $60,000
+    bimodal = []
+    for i in range(30):
+        bimodal.append((i * 3600, 62000.0, 62300.0, 61800.0, 62050.0, 200.0))
+        bimodal.append((i * 3600 + 1, 58000.0, 58300.0, 57800.0, 58050.0, 140.0))
+        bimodal.append((i * 3600 + 2, 60000.0, 62500.0, 57500.0, 60000.0, 10.0))
+    vp2 = _compute.volume_profile(bimodal, bin_size=100.0)
+    assert vp2 is not None
+    assert any(57700 <= x <= 58400 for x in vp2["hvns"]), f"Missed bimodal secondary HVN near 58k: {vp2}"
+    assert any(59000 <= x <= 61000 for x in vp2["lvns"]), f"Missed bimodal interior valley LVN near 60k: {vp2}"
 
 
 if __name__ == "__main__":

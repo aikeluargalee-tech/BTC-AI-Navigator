@@ -114,6 +114,13 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     sections_meta = []
     md_sections = []
 
+    spot_ex = extras.get("live-spot") or {}
+    books_ex = extras.get("order-books") or {}
+    prices = spot_ex.get("prices") or {}
+    live_spot_ref = None
+    if prices:
+        live_spot_ref = prices.get("binance") or prices.get("okx") or prices.get("coinbase") or next(iter(prices.values()))
+
     # ------------------------------------------------------------ 1. STRUCTURE
     d1, d1_src = _best_klines(con, "1Dutc")
     h4, h4_src = _best_klines(con, "4H")
@@ -178,13 +185,23 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             lo20 = min(b[3] for b in w20)
             hi20 = max(b[2] for b in w20)
             pos20 = (last_4h[4] - lo20) / (hi20 - lo20) * 100.0 if hi20 > lo20 else 50.0
-            s1_lines.append(f"- Observed 4H range (20 closed bars): ${lo20:,.2f} – ${hi20:,.2f} · close position {pos20:.0f}%")
+            live20 = (
+                f" · live spot pos {max(0.0, min(100.0, (live_spot_ref - lo20) / (hi20 - lo20) * 100.0)):.0f}%"
+                if live_spot_ref and hi20 > lo20
+                else ""
+            )
+            s1_lines.append(f"- Observed 4H range (20 closed bars): ${lo20:,.2f} – ${hi20:,.2f} · close pos {pos20:.0f}%{live20}")
         if len(h4) >= 60:
             w60 = h4[-60:]
             lo60 = min(b[3] for b in w60)
             hi60 = max(b[2] for b in w60)
             pos60 = (last_4h[4] - lo60) / (hi60 - lo60) * 100.0 if hi60 > lo60 else 50.0
-            s1_lines.append(f"- Observed 4H range (60 closed bars / 10d): ${lo60:,.2f} – ${hi60:,.2f} · close position {pos60:.0f}%")
+            live60 = (
+                f" · live spot pos {max(0.0, min(100.0, (live_spot_ref - lo60) / (hi60 - lo60) * 100.0)):.0f}%"
+                if live_spot_ref and hi60 > lo60
+                else ""
+            )
+            s1_lines.append(f"- Observed 4H range (60 closed bars / 10d): ${lo60:,.2f} – ${hi60:,.2f} · close pos {pos60:.0f}%{live60}")
         hi4h, lo4h = C.swing_pivots(h4[-60:], 2, 2)
         if hi4h or lo4h:
             hs = ", ".join(f"${p:,.0f}" for _, p in hi4h[-3:]) or "none"
@@ -211,20 +228,31 @@ def build(con, extras=None, now_ts=None, pack_no=1):
                 parts.append(f"{n_days}D ${vw30:,.2f} ({fmt_signed((last_1h[4] / vw30 - 1.0) * 100.0, 2, '%')})")
             s1_lines.append(f"- Rolling VWAP (DERIVED from closed 1H bars): " + " · ".join(parts))
 
-        # Derived Anchored VWAPs from latest confirmed 1D fractal swing high & low
+        # Derived Anchored VWAPs from exact closed 1H bar inside latest confirmed 1D swing high & low
+        def _ymdh(ts_s):
+            return datetime.fromtimestamp(int(ts_s), tz=timezone.utc).strftime("%Y-%m-%d %H:00Z")
+
         av_parts = []
         if hi1d:
             hts, hpx = hi1d[-1]
-            av_h = C.anchored_vwap(h1, hts)
+            day_h1 = [b for b in h1 if hts <= b[0] < hts + 86400]
+            exact_hts = max(day_h1, key=lambda b: b[2])[0] if day_h1 else hts
+            av_h = C.anchored_vwap(h1, exact_hts)
             if av_h is not None:
-                av_parts.append(f"from 1D swing high ${hpx:,.0f} ({ymd(hts)}) ${av_h:,.2f} ({fmt_signed((last_1h[4] / av_h - 1.0) * 100.0, 2, '%')})")
+                av_parts.append(
+                    f"from 1D swing high ${hpx:,.0f} ({_ymdh(exact_hts)}) ${av_h:,.2f} ({fmt_signed((last_1h[4] / av_h - 1.0) * 100.0, 2, '%')})"
+                )
         if lo1d:
             lts, lpx = lo1d[-1]
-            av_l = C.anchored_vwap(h1, lts)
+            day_l1 = [b for b in h1 if lts <= b[0] < lts + 86400]
+            exact_lts = min(day_l1, key=lambda b: b[3])[0] if day_l1 else lts
+            av_l = C.anchored_vwap(h1, exact_lts)
             if av_l is not None:
-                av_parts.append(f"from 1D swing low ${lpx:,.0f} ({ymd(lts)}) ${av_l:,.2f} ({fmt_signed((last_1h[4] / av_l - 1.0) * 100.0, 2, '%')})")
+                av_parts.append(
+                    f"from 1D swing low ${lpx:,.0f} ({_ymdh(exact_lts)}) ${av_l:,.2f} ({fmt_signed((last_1h[4] / av_l - 1.0) * 100.0, 2, '%')})"
+                )
         if av_parts:
-            s1_lines.append("- Anchored VWAP (DERIVED from closed 1H bars): " + " · ".join(av_parts))
+            s1_lines.append("- Anchored VWAP (DERIVED from exact closed 1H extremum): " + " · ".join(av_parts))
 
         # Derived 30D Volume Profile (POC / VAH / VAL + HVN / LVN) from closed 1H bars
         vp = C.volume_profile(h1[-720:], bin_size=100.0, va_pct=0.70) if len(h1) >= 168 else None
@@ -244,16 +272,11 @@ def build(con, extras=None, now_ts=None, pack_no=1):
 
     # ------------------------------------------------------------ 2. SPOT LIQUIDITY & ORDER FLOW
     s2_lines = []
-    spot_ex = extras.get("live-spot") or {}
-    books_ex = extras.get("order-books") or {}
-    prices = spot_ex.get("prices") or {}
     s2_stamp = max(spot_ex.get("ts") or 0, books_ex.get("ts") or 0)
 
     cb_prem_bps = None
-    live_spot_ref = None
     if prices:
         vals = list(prices.values())
-        live_spot_ref = prices.get("binance") or prices.get("okx") or prices.get("coinbase") or vals[0]
         spread_pct = (max(vals) - min(vals)) / min(vals) * 100.0 if min(vals) > 0 else 0.0
         agree = "AGREE" if spread_pct <= 0.15 else "DIVERGE"
         vp_str = " · ".join(f"{k} ${v:,.2f}" for k, v in sorted(prices.items()))
@@ -345,13 +368,13 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     else:
         s3_lines.append("- Funding rate (8h): UNAVAILABLE — venue funding endpoints failed")
 
-    # OKX funding percentile from stored history
-    okx_f_hist = S.series(con, "funding", "venue", "okx", "rate_pct")
+    # OKX funding percentile against rolling 270 settled 8h intervals (exact 90 days)
+    okx_f_hist = S.series(con, "funding", "venue", "okx", "rate_pct", limit=270)
     if okx_f_hist:
         cur_f = okx_ex.get("funding_pct", okx_f_hist[-1][1])
         if len(okx_f_hist) >= 90:
             pct_f = C.percentile_of(okx_f_hist, cur_f, min_points=30)
-            s3_lines.append(f"- OKX funding percentile: {pct_f:.1f}/100 ({len(okx_f_hist)} 8h samples ≈ {len(okx_f_hist)/3:.0f} days)")
+            s3_lines.append(f"- OKX funding percentile: {pct_f:.1f}/100 ({len(okx_f_hist)} settled 8h intervals = {len(okx_f_hist)/3:.1f} days)")
         else:
             s3_lines.append(f"- OKX funding percentile: INSUFFICIENT HISTORY — {len(okx_f_hist)} samples in store, need 90")
 
@@ -369,7 +392,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             d_parts.append(f"4H {fmt_signed(okx_ex['oi_4h_delta_btc'], 0, ' BTC')} ({fmt_signed(okx_ex['oi_4h_delta_pct'], 2, '%')})")
         if okx_ex.get("oi_24h_delta_btc") is not None:
             d_parts.append(f"24H {fmt_signed(okx_ex['oi_24h_delta_btc'], 0, ' BTC')} ({fmt_signed(okx_ex['oi_24h_delta_pct'], 2, '%')})")
-        s3_lines.append("- OKX OI change: " + " · ".join(d_parts))
+        s3_lines.append("- OKX OI change (settled 4H marks): " + " · ".join(d_parts))
 
     # Perp basis
     b_parts = []

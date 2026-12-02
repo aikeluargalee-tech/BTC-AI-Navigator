@@ -1,9 +1,11 @@
-"""BTC AI Navigator store — append-only SQLite (pure stdlib).
+"""BTC AI Navigator store — SQLite store with safe concurrency, upserts, and pruning.
 
 Stores closed UTC klines (with quote volume and spot taker-buy volume),
-multi-venue funding & open interest, perp taker flow, macro series,
-stablecoin supply, on-chain series, ETF flows, and build logs.
+settled 8h funding history, multi-venue open interest, perp taker flow,
+macro series, stablecoin supply, on-chain series, ETF flows, hourly snapshots,
+and build logs.
 """
+import json
 import os
 import sqlite3
 
@@ -57,7 +59,8 @@ CREATE TABLE IF NOT EXISTS snapshots (
 
 def connect(path=None):
     path = path or os.environ.get("NAVIGATOR_DB", "navigator.db")
-    con = sqlite3.connect(path)
+    con = sqlite3.connect(path, timeout=15.0)
+    con.execute("PRAGMA busy_timeout = 15000")
     con.executescript(SCHEMA)
     return con
 
@@ -71,7 +74,7 @@ def put_klines(con, venue, symbol, interval, rows):
         else:
             norm.append((venue, symbol, interval, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]))
     con.executemany(
-        "INSERT OR IGNORE INTO klines VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT OR REPLACE INTO klines VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         norm,
     )
     con.commit()
@@ -96,9 +99,9 @@ def get_klines(con, venue, symbol, interval, limit=None):
 
 
 def put_funding_many(con, venue, symbol, rows):
-    """rows: [(ts, rate_pct)]"""
+    """rows: [(ts, rate_pct)] — upserts settled funding intervals."""
     con.executemany(
-        "INSERT OR IGNORE INTO funding VALUES (?,?,?,?)",
+        "INSERT OR REPLACE INTO funding VALUES (?,?,?,?)",
         [(venue, symbol, ts, rate_pct) for ts, rate_pct in rows],
     )
     con.commit()
@@ -108,7 +111,7 @@ def put_funding_many(con, venue, symbol, rows):
 def put_oi_many(con, venue, symbol, rows):
     """rows: [(ts, oi_btc, oi_usd)]"""
     con.executemany(
-        "INSERT OR IGNORE INTO open_interest VALUES (?,?,?,?,?)",
+        "INSERT OR REPLACE INTO open_interest VALUES (?,?,?,?,?)",
         [(venue, symbol, ts, oi_btc, oi_usd) for ts, oi_btc, oi_usd in rows],
     )
     con.commit()
@@ -118,7 +121,7 @@ def put_oi_many(con, venue, symbol, rows):
 def put_perp_taker(con, venue, symbol, interval, rows):
     """rows: [(ts, sell_btc, buy_btc)]"""
     con.executemany(
-        "INSERT OR IGNORE INTO perp_taker VALUES (?,?,?,?,?,?)",
+        "INSERT OR REPLACE INTO perp_taker VALUES (?,?,?,?,?,?)",
         [(venue, symbol, interval, ts, s, b) for ts, s, b in rows],
     )
     con.commit()
@@ -143,8 +146,9 @@ def get_perp_taker(con, venue, symbol, interval, limit=None):
 
 
 def put_macro(con, series_id, rows):
+    """Upserts daily macro values so settled market closes and FRED revisions overwrite preliminary ticks."""
     con.executemany(
-        "INSERT OR IGNORE INTO macro VALUES (?,?,?)",
+        "INSERT OR REPLACE INTO macro VALUES (?,?,?)",
         [(series_id, ts, v) for ts, v in rows],
     )
     con.commit()
@@ -153,7 +157,7 @@ def put_macro(con, series_id, rows):
 
 def put_stablecoin_many(con, asset, rows):
     con.executemany(
-        "INSERT OR IGNORE INTO stablecoin VALUES (?,?,?)",
+        "INSERT OR REPLACE INTO stablecoin VALUES (?,?,?)",
         [(asset, ts, v) for ts, v in rows],
     )
     con.commit()
@@ -162,7 +166,7 @@ def put_stablecoin_many(con, asset, rows):
 
 def put_onchain(con, metric, rows):
     con.executemany(
-        "INSERT OR IGNORE INTO onchain VALUES (?,?,?)",
+        "INSERT OR REPLACE INTO onchain VALUES (?,?,?)",
         [(metric, ts, v) for ts, v in rows],
     )
     con.commit()
@@ -170,8 +174,9 @@ def put_onchain(con, metric, rows):
 
 
 def put_etf_flows(con, source, rows):
+    """Upserts daily ETF netflow so late issuer filings overwrite partial intraday totals."""
     con.executemany(
-        "INSERT OR IGNORE INTO etf_flows VALUES (?,?,?)",
+        "INSERT OR REPLACE INTO etf_flows VALUES (?,?,?)",
         [(source, ts, v) for ts, v in rows],
     )
     con.commit()
@@ -194,17 +199,15 @@ def set_pack_no(con, n):
 
 
 def put_snapshot(con, ts, payload_dict):
-    import json as _json
     con.execute(
         "INSERT OR REPLACE INTO snapshots VALUES (?, ?)",
-        (int(ts), _json.dumps(payload_dict, separators=(",", ":"))),
+        (int(ts), json.dumps(payload_dict, separators=(",", ":"))),
     )
     con.commit()
 
 
 def get_snapshots(con, since_ts=0):
     """Returns [(ts, dict)] ascending by ts."""
-    import json as _json
     rows = con.execute(
         "SELECT ts, data FROM snapshots WHERE ts >= ? ORDER BY ts ASC",
         (int(since_ts),),
@@ -212,13 +215,37 @@ def get_snapshots(con, since_ts=0):
     out = []
     for ts, raw in rows:
         try:
-            out.append((ts, _json.loads(raw)))
+            out.append((ts, json.loads(raw)))
         except Exception:
             continue
     return out
 
 
+def prune_old(con, now_ts):
+    """Keep navigator.db compact (<1 MB) across years of hourly runs and clean non-8h OKX rows."""
+    now_ts = int(now_ts)
+    con.execute("DELETE FROM funding WHERE venue='okx' AND (ts % 28800) != 0")
+    con.execute("DELETE FROM klines WHERE interval='1H' AND ts < ?", (now_ts - 120 * 86400,))
+    con.execute("DELETE FROM klines WHERE interval='4H' AND ts < ?", (now_ts - 400 * 86400,))
+    con.execute("DELETE FROM klines WHERE interval='1Dutc' AND ts < ?", (now_ts - 2000 * 86400,))
+    con.execute("DELETE FROM funding WHERE ts < ?", (now_ts - 200 * 86400,))
+    con.execute("DELETE FROM open_interest WHERE ts < ?", (now_ts - 180 * 86400,))
+    con.execute("DELETE FROM snapshots WHERE ts < ?", (now_ts - 60 * 86400,))
+    con.execute(
+        "DELETE FROM builds WHERE ts NOT IN (SELECT ts FROM builds ORDER BY ts DESC LIMIT 500)"
+    )
+    con.commit()
+
+
 def series(con, table, key_col, key_val, value_col, order="ASC", limit=None):
+    if limit and order.upper() == "ASC":
+        # Fetch the NEWEST `limit` rows, then return in ascending order
+        rows = con.execute(
+            f"SELECT ts, {value_col} FROM {table} WHERE {key_col}=? ORDER BY ts DESC LIMIT ?",
+            (key_val, int(limit)),
+        ).fetchall()
+        rows.reverse()
+        return [(r[0], r[1]) for r in rows]
     q = f"SELECT ts, {value_col} FROM {table} WHERE {key_col}=? ORDER BY ts {order}"
     if limit:
         q += f" LIMIT {int(limit)}"
@@ -235,5 +262,6 @@ def counts(con):
         "stablecoin",
         "onchain",
         "etf_flows",
+        "snapshots",
     )
     return {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tabs}
