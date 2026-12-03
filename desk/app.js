@@ -232,9 +232,12 @@
         ? `${esc(cal.next_high_title)} (${(Number(cal.next_high_minutes || 0) / 60).toFixed(1)}h)`
         : "No High event pending";
 
+    const plainHtml = renderPlainRead(m, g);
+
     host.innerHTML = `
       ${banner(1, "hdr_1", "DECISION & SPOT TAPE", "hdr_1_sub", "Plain-English market health check first, followed by live prices and key levels.")}
-      ${renderPlainRead(m, g)}
+      ${bottomCard(STATE.blOverview || "")}
+      ${plainHtml}
 
       <div class="card">
         <h3>
@@ -263,7 +266,6 @@
         </div>
       </div>
       <div class="simple-note mut" style="margin-bottom:8px;">${esc(tr("pro_note", "Switch to Pro Terminal above to inspect full quant tables."))}</div>
-      ${bottomCard(STATE.blOverview || "")}
       ${(m.sections || []).some((s) => s.status !== "OK")
         ? `<div class="card">
             <h3><span>Degraded Feeds</span></h3>
@@ -323,8 +325,21 @@
     const book = m.spot_flow?.l2_order_book || {};
     const liq = m.derivs?.liquidations_estimated_cmc || {};
 
+    const bl2 = (() => {
+      const vp30 = st.volume_profile || {};
+      if (!vp30.val || !vp30.vah || !spot) return "";
+      const blKey = spot < vp30.val ? "bl_2_below" : spot > vp30.vah ? "bl_2_above" : "bl_2_in";
+      return bottomCard(tpl(blKey, "", {
+        spot: fmtUsd(spot, 0),
+        val: fmtUsd(vp30.val, 0),
+        vah: fmtUsd(vp30.vah, 0),
+        poc: fmtUsd(vp30.poc, 0),
+      }));
+    })();
+
     host.innerHTML = `
       ${banner(2, "hdr_2", "STRUCTURE, VWAP & LIQUIDITY", "hdr_2_sub", "Closed UTC bars (1D/4H/1H), 30D & 7D Volume Profiles, L2 resting depth & modeled liquidations.")}
+      ${bl2}
 
       <div class="card">
         <h3><span>Multi-Timeframe Indicators (Primary: ${esc(st.venue || "—")} ${esc(st.symbol || "")})</span></h3>
@@ -401,17 +416,6 @@
         ${hintBox("hint_vp", "POC attracts price; VAH/VAL bound the 70% value area.")}
         ${renderHistogram(vp, spot)}
       </div>
-      ${(() => {
-        const vp30 = st.volume_profile || {};
-        if (!vp30.val || !vp30.vah || !spot) return "";
-        const blKey = spot < vp30.val ? "bl_2_below" : spot > vp30.vah ? "bl_2_above" : "bl_2_in";
-        return bottomCard(tpl(blKey, "", {
-          spot: fmtUsd(spot, 0),
-          val: fmtUsd(vp30.val, 0),
-          vah: fmtUsd(vp30.vah, 0),
-          poc: fmtUsd(vp30.poc, 0),
-        }));
-      })()}
     `;
   }
 
@@ -427,8 +431,23 @@
     const fl = m.flows || {};
     const mac = m.macro || {};
 
+    const bl3 = (() => {
+      const etf5 = fl.us_spot_etf_netflow_usd?.["5d"];
+      const sopr = oc.sopr;
+      const scvd7 = sf.spot_cvd_btc?.["7d"];
+      const longpct = der.okx_top_trader?.long_pct;
+      const blKey = etf5 != null && etf5 < 0 ? (sopr != null && sopr < 1 ? "bl_3_out_loss" : "bl_3_out_gain") : "bl_3_in";
+      return bottomCard(tpl(blKey, "", {
+        etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
+        scvd7: scvd7 != null ? fmtSigned(scvd7, 0, " BTC") : "N/A",
+        sopr: sopr != null ? fmtNum(sopr, 3) : "N/A",
+        longpct: longpct != null ? `${Number(longpct).toFixed(0)}%` : "N/A",
+      }));
+    })();
+
     host.innerHTML = `
       ${banner(3, "hdr_3", "DERIVATIVES, ON-CHAIN & MACRO", "hdr_3_sub", "OKX + Deribit positioning, CoinMetrics MVRV, Algoros single-ledger SOPR, ETF & Stablecoin flows.")}
+      ${bl3}
 
       <div class="grid-2">
         <div class="card">
@@ -488,19 +507,6 @@
           </table></div>
         </div>
       </div>
-      ${(() => {
-        const etf5 = fl.us_spot_etf_netflow_usd?.["5d"];
-        const sopr = oc.sopr;
-        const scvd7 = sf.spot_cvd_btc?.["7d"];
-        const longpct = der.okx_top_trader?.long_pct;
-        const blKey = etf5 != null && etf5 < 0 ? (sopr != null && sopr < 1 ? "bl_3_out_loss" : "bl_3_out_gain") : "bl_3_in";
-        return bottomCard(tpl(blKey, "", {
-          etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
-          scvd7: scvd7 != null ? fmtSigned(scvd7, 0, " BTC") : "N/A",
-          sopr: sopr != null ? fmtNum(sopr, 3) : "N/A",
-          longpct: longpct != null ? `${Number(longpct).toFixed(0)}%` : "N/A",
-        }));
-      })()}
     `;
   }
 
