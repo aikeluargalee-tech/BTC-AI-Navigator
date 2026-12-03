@@ -1,33 +1,33 @@
 {
   "schema_version": "1.0",
   "source": "BTC-AI-Navigator",
-  "pack_no": 7,
+  "pack_no": 8,
   "pack_version": "navigator v1.1",
-  "built": "2026-12-03 03:14:01 UTC / 2026-12-03 11:14:01 SGT",
-  "built_ts": 1796267641,
+  "built": "2026-12-03 04:30:34 UTC / 2026-12-03 12:30:34 SGT",
+  "built_ts": 1796272234,
   "as_of": "2026-12-02 00:00:00 UTC / 2026-12-02 08:00:00 SGT",
   "as_of_ts": 1796169600,
-  "newest_ts": 1796267637,
+  "newest_ts": 1796272229,
   "complete": true,
   "sections": [
     {
       "id": "structure",
       "title": "1 STRUCTURE · own closed UTC klines",
-      "stamp": 1796263200,
-      "age_h": 1.2,
+      "stamp": 1796266800,
+      "age_h": 1.5,
       "status": "OK"
     },
     {
       "id": "spot_flow",
       "title": "2 SPOT FLOW & BOOK · executed + L2",
-      "stamp": 1796267636,
+      "stamp": 1796272228,
       "age_h": 0.0,
       "status": "OK"
     },
     {
       "id": "derivs",
       "title": "3 DERIVS · OKX + Deribit + CMC",
-      "stamp": 1796267637,
+      "stamp": 1796272229,
       "age_h": 0.0,
       "status": "OK"
     },
@@ -35,20 +35,20 @@
       "id": "onchain",
       "title": "4 ON-CHAIN · CoinMetrics · daily",
       "stamp": 1796169600,
-      "age_h": 27.2,
+      "age_h": 28.5,
       "status": "OK"
     },
     {
       "id": "flows",
       "title": "5 FLOWS · ETF + Stablecoins",
       "stamp": 1796256000,
-      "age_h": 3.2,
+      "age_h": 4.5,
       "status": "OK"
     },
     {
       "id": "macro",
       "title": "6 MACRO · Yahoo + FRED",
-      "stamp": 1796267036,
+      "stamp": 1796271627,
       "age_h": 0.2,
       "status": "OK"
     }
@@ -56,11 +56,9 @@
   "flags": [
     "Every indicator uses CLOSED UTC bars only; forming candles are excluded",
     "Derived values say DERIVED; estimated liquidation figures say ESTIMATED and are strictly separate from visible L2 order books",
-    "Two paid-only on-chain pillars (real-time SOPR and exchange netflow) remain declared as gaps — not zeros"
+    "SOPR suite (SOPR/aSOPR/STH/LTH) uses Algoros single-ledger daily node; exchange netflow remains UNAVAILABLE — paid on-chain tier only"
   ],
   "gaps": [
-    "sopr",
-    "sth_sopr",
     "exchange_netflow"
   ],
   "structure": {
@@ -68,8 +66,8 @@
     "symbol": "BTCUSDT",
     "bars_stored": {
       "1d": 450,
-      "4h": 303,
-      "1h": 765
+      "4h": 304,
+      "1h": 766
     },
     "d1": {
       "ts": 1796169600,
@@ -126,22 +124,22 @@
       }
     },
     "h4": {
-      "ts": 1796241600,
-      "close": 58934.83,
-      "atr14": 1005.12,
-      "adx14": 14.2,
-      "rsi14": 41.5,
+      "ts": 1796256000,
+      "close": 59379.71,
+      "atr14": 983.69,
+      "adx14": 14.4,
+      "rsi14": 45.6,
       "range_20": {
         "low": 57873.0,
         "high": 61500.0,
-        "close_pos_pct": 29.3,
-        "live_pos_pct": 42.5
+        "close_pos_pct": 41.5,
+        "live_pos_pct": 36.6
       },
       "range_60": {
         "low": 57300.38,
         "high": 64603.12,
-        "close_pos_pct": 22.4,
-        "live_pos_pct": 29.0
+        "close_pos_pct": 28.5,
+        "live_pos_pct": 26.0
       },
       "pivots": {
         "highs": [
@@ -175,20 +173,20 @@
       }
     },
     "h1": {
-      "ts": 1796263200,
-      "close": 59312.85,
-      "atr14": 432.86,
-      "rolling_vwap_7d": 59994.16,
-      "rolling_vwap_30d": 65168.71,
+      "ts": 1796266800,
+      "close": 59379.71,
+      "atr14": 415.33,
+      "rolling_vwap_7d": 59986.47,
+      "rolling_vwap_30d": 65138.7,
       "anchored_vwap_swing_high": {
         "anchor_ts": 1795766400,
         "pivot_price": 62248.91,
-        "vwap": 59821.64
+        "vwap": 59818.72
       },
       "anchored_vwap_swing_low": {
         "anchor_ts": 1796068800,
         "pivot_price": 57873.0,
-        "vwap": 60017.23
+        "vwap": 60008.02
       }
     },
     "volume_profile": {
@@ -197,7 +195,7 @@
       "bin_size_usd": 100.0,
       "va_pct": 0.7,
       "poc": 59350.0,
-      "vah": 67000.0,
+      "vah": 66900.0,
       "val": 55500.0,
       "hvns": [
         60550.0,
@@ -210,23 +208,23 @@
     }
   },
   "spot_flow": {
-    "ts": 1796267636,
+    "ts": 1796272228,
     "venues": {
-      "binance": 59415.23,
-      "coinbase": 59335.34,
-      "kraken": 59335.1,
-      "okx": 59420.5
+      "binance": 59201.99,
+      "coinbase": 59128.61,
+      "kraken": 59129.0,
+      "okx": 59209.5
     },
-    "live_spot_ref": 59415.23,
-    "venue_spread_pct": 0.1439,
+    "live_spot_ref": 59201.99,
+    "venue_spread_pct": 0.1368,
     "venues_agree": true,
-    "coinbase_premium_usd": -79.89,
-    "coinbase_premium_bps": -13.45,
-    "coinbase_premium_24h_avg_bps": -11.82,
+    "coinbase_premium_usd": -73.38,
+    "coinbase_premium_bps": -12.39,
+    "coinbase_premium_24h_avg_bps": -12.02,
     "coinbase_premium_7d_avg_bps": null,
     "spot_cvd_btc": {
-      "24h": 2192.37,
-      "7d": 5903.55,
+      "24h": 2147.68,
+      "7d": 5704.4,
       "30d": -2192.67
     },
     "last_1d_taker_buy_ratio_pct": 54.76,
@@ -239,107 +237,107 @@
       ],
       "bands": {
         "0.5": {
-          "bid_btc": 483.709,
-          "ask_btc": 442.781,
-          "imb_pct": 4.42
+          "bid_btc": 514.794,
+          "ask_btc": 411.623,
+          "imb_pct": 11.14
         },
         "1.0": {
-          "bid_btc": 653.431,
-          "ask_btc": 570.254,
-          "imb_pct": 6.8
+          "bid_btc": 785.826,
+          "ask_btc": 540.564,
+          "imb_pct": 18.49
         },
         "2.0": {
-          "bid_btc": 863.534,
-          "ask_btc": 741.286,
-          "imb_pct": 7.62
+          "bid_btc": 1082.629,
+          "ask_btc": 733.455,
+          "imb_pct": 19.23
         }
       },
       "top_bid_wall": {
         "price": 58000.0,
-        "btc": 124.594,
+        "btc": 124.816,
         "venue": "coinbase"
       },
       "top_ask_wall": {
-        "price": 59472.6,
-        "btc": 33.629,
-        "venue": "kraken"
+        "price": 59486.27,
+        "btc": 50.682,
+        "venue": "coinbase"
       }
     }
   },
   "derivs": {
-    "ts": 1796267637,
+    "ts": 1796272229,
     "funding_8h_pct": {
-      "okx": 0.004271,
-      "deribit": 0.000899,
+      "okx": 0.005519,
+      "deribit": 0.000358,
       "cmc_avg": null
     },
-    "okx_funding_percentile_90d": 43.0,
+    "okx_funding_percentile_90d": 57.8,
     "okx_funding_samples": 270,
     "open_interest": {
-      "okx_btc": 33924.269,
-      "okx_usd": 2014758919.73,
-      "deribit_btc": 13723.856,
-      "deribit_usd": 814347980.0,
-      "okx_4h_delta_btc": 85.103,
-      "okx_4h_delta_pct": 0.252,
-      "okx_24h_delta_btc": 749.989,
-      "okx_24h_delta_pct": 2.261
+      "okx_btc": 34104.973,
+      "okx_usd": 2018472150.28,
+      "deribit_btc": 13702.291,
+      "deribit_usd": 810237690.0,
+      "okx_4h_delta_btc": 126.667,
+      "okx_4h_delta_pct": 0.373,
+      "okx_24h_delta_btc": 719.13,
+      "okx_24h_delta_pct": 2.156
     },
     "basis_pct": {
-      "okx": -0.0476,
-      "deribit": 0.02
+      "okx": -0.034,
+      "deribit": 0.0008
     },
-    "okx_perp_price": 59389.9,
+    "okx_perp_price": 59184.1,
     "perp_cvd_btc": {
-      "7d": -2277.92,
-      "30d": -39958.59
+      "7d": -2454.34,
+      "30d": -40135.01
     },
     "okx_top_trader": {
-      "ls_ratio": 2.134,
-      "long_pct": 68.09
+      "ls_ratio": 2.187,
+      "long_pct": 68.62
     },
     "options": {
-      "dvol": 50.21,
+      "dvol": 50.28,
       "dvol_percentile": 92.8,
       "dvol_window_days": 251,
-      "variance_premium": 4.85,
+      "variance_premium": 4.92,
       "target_expiry": "11DEC26",
-      "dte": 8.2,
-      "atm_iv": 49.21,
-      "wing_skew": 30.67,
-      "total_oi_contracts": 379527.0,
+      "dte": 8.1,
+      "atm_iv": 48.99,
+      "wing_skew": 28.7,
+      "total_oi_contracts": 379863.0,
       "upcoming_expiries": [
         {
           "expiry": "3DEC26",
-          "dte": 0.2,
-          "oi_contracts": 4524
+          "dte": 0.1,
+          "oi_contracts": 4529
         },
         {
           "expiry": "4DEC26",
-          "dte": 1.2,
-          "oi_contracts": 28627
+          "dte": 1.1,
+          "oi_contracts": 28763
         },
         {
           "expiry": "11DEC26",
-          "dte": 8.2,
-          "oi_contracts": 16017
+          "dte": 8.1,
+          "oi_contracts": 16069
         }
       ],
       "largest_expiry": {
         "expiry": "25DEC26",
-        "dte": 22.2,
-        "oi_contracts": 175603
+        "dte": 22.1,
+        "oi_contracts": 175583
       }
     },
     "liquidations_estimated_cmc": {
-      "total_24h_usd": 247859332.22,
-      "longs_24h_usd": 150454532.67,
-      "shorts_24h_usd": 97404799.55,
-      "change_24h_pct": -8.97,
-      "shorts_cluster_24h": 60363.0,
+      "total_24h_usd": 248146121.45,
+      "longs_24h_usd": 146195503.42,
+      "shorts_24h_usd": 101950618.03,
+      "change_24h_pct": -8.42,
+      "shorts_cluster_24h": 59955.0,
       "longs_cluster_24h": 57609.0,
       "magnet_7d": 63420.75,
-      "above_share_pct": 32.26
+      "above_share_pct": 34.18
     }
   },
   "onchain": {
@@ -354,7 +352,12 @@
     "active_addresses_30d_pct": 0.87,
     "miner_issuance_usd": 26879168.95,
     "miner_issuance_30d_pct": -11.68,
-    "sopr": null,
+    "sopr": 0.986,
+    "asopr": 0.968,
+    "sth_sopr": 0.989,
+    "lth_sopr": 0.898,
+    "sopr_source": "algoros",
+    "sopr_ts": 1796258700,
     "exchange_netflow": null
   },
   "flows": {
@@ -367,15 +370,15 @@
     },
     "stablecoin_pegged_usd": {
       "ts": 1796256000,
-      "supply_usd": 280763188888.91,
-      "change_7d_pct": -0.377,
-      "change_7d_usd": -1063283285.09,
-      "change_30d_pct": -4.47,
-      "change_30d_usd": -13137959553.09
+      "supply_usd": 280771798924.06,
+      "change_7d_pct": -0.374,
+      "change_7d_usd": -1054673249.94,
+      "change_30d_pct": -4.467,
+      "change_30d_usd": -13129349517.94
     }
   },
   "macro": {
-    "ts": 1796267036,
+    "ts": 1796271627,
     "us10y": {
       "ts": 1796169600,
       "value": 5.08,
@@ -390,8 +393,8 @@
     },
     "dxy": {
       "ts": 1796256000,
-      "value": 104.95,
-      "change_5d_pct": 1.24,
+      "value": 105.04,
+      "change_5d_pct": 1.33,
       "source": "Yahoo"
     },
     "vix": {
