@@ -13,22 +13,39 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/png" href="./assets/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="./style.css?v=17">
+  <link rel="stylesheet" href="./style.css?v=18">
 </head>
 <body>
   <div class="wrap">
     <div class="ws-titlebar">
-      <a class="ws-brand" href="./">
+      <span class="ws-brand" id="wsBrand">
         <img src="./assets/icon-192.png" width="20" height="20" alt="BTC Companion 2027+">
         <span data-i18n="brand">BTC Companion 2027+</span>
-      </a>
+      </span>
       <div class="ws-title-actions">
+        <button type="button" class="ws-ctrl" id="btnOwnerRebuild" hidden data-i18n="owner_rebuild_btn">↻ Rebuild Feed</button>
+        <button type="button" class="ws-ctrl" id="btnOwnerConfig" hidden title="Owner Token Settings">⚙</button>
         <button type="button" class="ws-ctrl" id="btnInstallApp" hidden data-i18n="install_btn">+ Install App</button>
       </div>
     </div>
     <div class="install-toast" id="iosInstallHint" hidden>
       <span id="iosInstallText"></span>
       <button type="button" class="install-close" id="btnCloseInstallHint" aria-label="Close">×</button>
+    </div>
+    <div class="owner-panel" id="ownerPanel" hidden>
+      <div class="owner-row">
+        <b data-i18n="owner_panel_title">Owner Feed Trigger (Local Device Only)</b>
+        <button type="button" class="install-close" id="btnCloseOwnerPanel" aria-label="Close">×</button>
+      </div>
+      <div class="owner-row">
+        <input type="password" id="ownerPatInput" class="owner-input" autocomplete="off" spellcheck="false" placeholder="github_pat_... (Actions: Write on BTC-AI-Navigator)">
+        <button type="button" class="ws-ctrl" id="btnOwnerSave" data-i18n="owner_save_btn">Save</button>
+        <button type="button" class="ws-ctrl" id="btnOwnerClear" data-i18n="owner_clear_btn">Clear</button>
+      </div>
+    </div>
+    <div class="install-toast" id="ownerStatus" hidden>
+      <span id="ownerStatusText"></span>
+      <button type="button" class="install-close" id="btnCloseOwnerStatus" aria-label="Close">×</button>
     </div>
 
     <div class="top-bar">
@@ -61,8 +78,8 @@
     <section class="tab-panel" id="tab-ai"></section>
   </div>
 
-  <script src="./lang.js?v=17"></script>
-  <script src="./traps_i18n.js?v=17"></script>
-  <script src="./app.js?v=17"></script>
+  <script src="./lang.js?v=18"></script>
+  <script src="./traps_i18n.js?v=18"></script>
+  <script src="./app.js?v=18"></script>
 </body>
 </html>

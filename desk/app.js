@@ -1011,6 +1011,142 @@
       iosHint.hidden = true;
     });
   }
+
+  // Owner-only feed rebuild trigger (PAT stored strictly in local device localStorage)
+  const OWNER_PAT_KEY = "btc_companion_owner_pat";
+  const OWNER_WORKFLOW_API = "https://api.github.com/repos/aikeluargalee-tech/BTC-AI-Navigator/actions/workflows/build.yml/dispatches";
+  const wsBrand = document.getElementById("wsBrand");
+  const btnOwnerRebuild = document.getElementById("btnOwnerRebuild");
+  const btnOwnerConfig = document.getElementById("btnOwnerConfig");
+  const ownerPanel = document.getElementById("ownerPanel");
+  const ownerPatInput = document.getElementById("ownerPatInput");
+  const btnOwnerSave = document.getElementById("btnOwnerSave");
+  const btnOwnerClear = document.getElementById("btnOwnerClear");
+  const btnCloseOwnerPanel = document.getElementById("btnCloseOwnerPanel");
+  const ownerStatus = document.getElementById("ownerStatus");
+  const ownerStatusText = document.getElementById("ownerStatusText");
+  const btnCloseOwnerStatus = document.getElementById("btnCloseOwnerStatus");
+  let ownerPollTimer = null;
+
+  const getOwnerPat = () => {
+    try { return (localStorage.getItem(OWNER_PAT_KEY) || "").trim(); } catch (_) { return ""; }
+  };
+  const showOwnerStatus = (msg) => {
+    if (!ownerStatus || !ownerStatusText) return;
+    ownerStatusText.textContent = msg;
+    ownerStatus.hidden = false;
+  };
+  const syncOwnerUi = () => {
+    const hasPat = !!getOwnerPat();
+    if (btnOwnerRebuild) btnOwnerRebuild.hidden = !hasPat;
+    if (btnOwnerConfig) btnOwnerConfig.hidden = !hasPat;
+  };
+  const openOwnerPanel = () => {
+    if (!ownerPanel) return;
+    if (ownerPatInput) ownerPatInput.value = getOwnerPat();
+    ownerPanel.hidden = false;
+  };
+
+  syncOwnerUi();
+  if (new URLSearchParams(location.search).get("owner") === "1") {
+    openOwnerPanel();
+  }
+  if (wsBrand) {
+    let tapCount = 0;
+    let tapTimer = null;
+    wsBrand.addEventListener("click", () => {
+      tapCount += 1;
+      clearTimeout(tapTimer);
+      if (tapCount >= 5) {
+        tapCount = 0;
+        openOwnerPanel();
+      } else {
+        tapTimer = setTimeout(() => { tapCount = 0; }, 2500);
+      }
+    });
+  }
+  if (btnOwnerConfig) btnOwnerConfig.addEventListener("click", () => {
+    if (ownerPanel) ownerPanel.hidden ? openOwnerPanel() : (ownerPanel.hidden = true);
+  });
+  if (btnCloseOwnerPanel && ownerPanel) btnCloseOwnerPanel.addEventListener("click", () => { ownerPanel.hidden = true; });
+  if (btnCloseOwnerStatus && ownerStatus) btnCloseOwnerStatus.addEventListener("click", () => { ownerStatus.hidden = true; });
+  if (btnOwnerSave && ownerPatInput) {
+    btnOwnerSave.addEventListener("click", () => {
+      const val = ownerPatInput.value.trim();
+      try {
+        if (val) localStorage.setItem(OWNER_PAT_KEY, val);
+        else localStorage.removeItem(OWNER_PAT_KEY);
+      } catch (_) {}
+      syncOwnerUi();
+      if (ownerPanel) ownerPanel.hidden = true;
+      showOwnerStatus(val ? tr("owner_saved", "Owner token saved on this device.") : tr("owner_cleared", "Owner token removed from this device."));
+    });
+  }
+  if (btnOwnerClear) {
+    btnOwnerClear.addEventListener("click", () => {
+      try { localStorage.removeItem(OWNER_PAT_KEY); } catch (_) {}
+      if (ownerPatInput) ownerPatInput.value = "";
+      syncOwnerUi();
+      if (ownerPanel) ownerPanel.hidden = true;
+      showOwnerStatus(tr("owner_cleared", "Owner token removed from this device."));
+    });
+  }
+  if (btnOwnerRebuild) {
+    btnOwnerRebuild.addEventListener("click", async () => {
+      const pat = getOwnerPat();
+      if (!pat) {
+        openOwnerPanel();
+        return;
+      }
+      const prevBuiltTs = STATE.metrics?.built_ts || 0;
+      btnOwnerRebuild.disabled = true;
+      showOwnerStatus(tr("owner_triggering", "Triggering build.yml..."));
+      try {
+        const resp = await fetch(OWNER_WORKFLOW_API, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            Accept: "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ ref: "main" }),
+        });
+        if (resp.status === 204 || resp.ok) {
+          showOwnerStatus(tr("owner_triggered", "Build triggered! Waiting for new snapshot (~60–90s)..."));
+          clearInterval(ownerPollTimer);
+          let attempts = 0;
+          ownerPollTimer = setInterval(async () => {
+            attempts += 1;
+            try {
+              const fresh = await fetchJson("../metrics.json");
+              if (fresh?.built_ts && fresh.built_ts > prevBuiltTs) {
+                clearInterval(ownerPollTimer);
+                ownerPollTimer = null;
+                btnOwnerRebuild.disabled = false;
+                await loadAll();
+                showOwnerStatus(tr("owner_updated", "Updated! Fresh snapshot is now live."));
+                return;
+              }
+            } catch (_) {}
+            if (attempts >= 12) {
+              clearInterval(ownerPollTimer);
+              ownerPollTimer = null;
+              btnOwnerRebuild.disabled = false;
+              showOwnerStatus(tr("owner_timeout", "Build is still deploying — will auto-load once ready."));
+            }
+          }, 15000);
+        } else {
+          btnOwnerRebuild.disabled = false;
+          showOwnerStatus(`${tr("owner_auth_err", "GitHub token rejected (check Actions: Write permission).")} (HTTP ${resp.status})`);
+          openOwnerPanel();
+        }
+      } catch (err) {
+        btnOwnerRebuild.disabled = false;
+        showOwnerStatus(err.message || String(err));
+      }
+    });
+  }
   let swReg = null;
   if ("serviceWorker" in navigator) {
     const hadController = !!navigator.serviceWorker.controller;
