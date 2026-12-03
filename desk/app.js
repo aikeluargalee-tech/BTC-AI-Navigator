@@ -114,11 +114,16 @@
     m?.structure?.h1?.close ||
     null;
 
+  const emptyCardHtml = () =>
+    STATE.error
+      ? `<div class="card"><span class="badge dn">${esc(tr("badge_err", "ERROR"))}</span> <span>${esc(STATE.error)}</span> <button type="button" class="btn" data-retry-load="1" style="margin-left:8px;">${esc(tr("retry_btn", "Retry"))}</button></div>`
+      : `<div class="card">${esc(tr("loading", "Loading..."))}</div>`;
+
   function renderMetaStrip() {
     const el = document.getElementById("metaStrip");
     if (!el) return;
     if (STATE.error && !STATE.metrics) {
-      el.innerHTML = `<span class="badge dn">${esc(tr("badge_err", "ERROR"))}</span> <span>${esc(STATE.error)}</span>`;
+      el.innerHTML = `${navigator.onLine === false ? `<span class="badge warn">${esc(tr("offline_badge", "OFFLINE"))}</span> ` : ""}<span class="badge dn">${esc(tr("badge_err", "ERROR"))}</span> <span>${esc(STATE.error)}</span>`;
       return;
     }
     const m = STATE.metrics;
@@ -128,6 +133,7 @@
     const utcStr = parts[0] || m.built || "unstamped";
     const sgtStr = parts[1] || "";
     el.innerHTML = `
+      ${navigator.onLine === false ? `<div><span class="badge warn">${esc(tr("offline_badge", "OFFLINE"))}</span></div>` : ""}
       ${!m.complete ? `<div><span class="badge warn">${esc(tr("badge_partial", "PARTIAL"))}</span></div>` : ""}
       <div><b>${esc(tr("meta_updated", "Updated:"))}</b></div>
       <div>${esc(utcStr)}</div>
@@ -231,7 +237,7 @@
     const m = STATE.metrics;
     const { before, after } = ensureVideoSlots(host, "ovBefore", "ovAfter", "./assets/overview-video.mp4");
     if (!m) {
-      before.innerHTML = `<div class="card">${esc(tr("loading", "Loading..."))}</div>`;
+      before.innerHTML = emptyCardHtml();
       after.innerHTML = "";
       return;
     }
@@ -373,7 +379,7 @@
     const m = STATE.metrics;
     const { before, after } = ensureVideoSlots(host, "stBefore", "stAfter", "./assets/structure-video.mp4");
     if (!m) {
-      before.innerHTML = "";
+      before.innerHTML = emptyCardHtml();
       after.innerHTML = "";
       return;
     }
@@ -485,7 +491,10 @@
   function renderFlows() {
     const host = document.getElementById("tab-flows");
     const m = STATE.metrics;
-    if (!m) return;
+    if (!m) {
+      host.innerHTML = emptyCardHtml();
+      return;
+    }
     const der = m.derivs || {};
     const oi = der.open_interest || {};
     const opt = der.options || {};
@@ -837,7 +846,13 @@
     return r.text();
   }
 
+  let lastSpotPollAt = 0;
+  let lastHourlyPollAt = 0;
+  let loadingInFlight = null;
+
   async function refreshLiveSpot() {
+    if (navigator.onLine === false) return;
+    lastSpotPollAt = Date.now();
     const endpoints = [
       ["binance", "https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT", (d) => parseFloat(d.price)],
       ["coinbase", "https://api.exchange.coinbase.com/products/BTC-USD/ticker", (d) => parseFloat(d.price)],
@@ -863,33 +878,44 @@
     }
   }
 
-  async function loadAll() {
+  function loadAll() {
+    if (loadingInFlight) return loadingInFlight;
+    lastHourlyPollAt = Date.now();
     STATE.error = "";
     const qs = new URLSearchParams(location.search);
     const gateParam = qs.get("gate");
     const gateUrl = gateParam || (location.hostname.endsWith(".github.io") ? "/BTC-GATE-Protocol/pack.json" : null);
 
-    try {
-      const [metrics, dataMd, traps, deepP, gate] = await Promise.all([
-        fetchJson("../metrics.json"),
-        fetchText("../data.md").catch(() => ""),
-        fetchJson("./data/spot_traps.json").catch(() => null),
-        fetchText("../prompts/btc-ai-trading-navigator-v1.1.md").catch(() => ""),
-        gateUrl ? fetchJson(gateUrl).catch(() => null) : Promise.resolve(null),
-      ]);
-      STATE.metrics = metrics;
-      STATE.dataMd = dataMd;
-      STATE.traps = traps;
-      STATE.promptDeep = deepP;
-      STATE.gate = gate;
-    } catch (err) {
-      STATE.error = err.message || String(err);
-    }
-    renderAll();
-    refreshLiveSpot();
+    loadingInFlight = (async () => {
+      try {
+        const [metrics, dataMd, traps, deepP, gate] = await Promise.all([
+          fetchJson("../metrics.json"),
+          fetchText("../data.md").catch(() => ""),
+          fetchJson("./data/spot_traps.json").catch(() => null),
+          fetchText("../prompts/btc-ai-trading-navigator-v1.1.md").catch(() => ""),
+          gateUrl ? fetchJson(gateUrl).catch(() => null) : Promise.resolve(null),
+        ]);
+        STATE.metrics = metrics;
+        STATE.dataMd = dataMd;
+        STATE.traps = traps;
+        STATE.promptDeep = deepP;
+        STATE.gate = gate;
+      } catch (err) {
+        STATE.error = err.message || String(err);
+      } finally {
+        loadingInFlight = null;
+      }
+      renderAll();
+      refreshLiveSpot();
+    })();
+    return loadingInFlight;
   }
 
   document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-retry-load]")) {
+      loadAll();
+      return;
+    }
     const tBtn = e.target.closest(".tab-btn[data-tab]");
     if (tBtn) {
       setTab(tBtn.dataset.tab);
@@ -898,6 +924,11 @@
     const lBtn = e.target.closest(".lang-btn[data-lang]");
     if (lBtn && window.DeskI18n) {
       window.DeskI18n.setLang(lBtn.dataset.lang);
+      const hint = document.getElementById("iosInstallHint");
+      const hTxt = document.getElementById("iosInstallText");
+      if (hint && !hint.hidden && hTxt) {
+        hTxt.textContent = tr("install_ios", "To install on iPhone/iPad: tap Share (↑) in Safari, then tap 'Add to Home Screen'.");
+      }
       renderAll();
       return;
     }
@@ -980,9 +1011,22 @@
       iosHint.hidden = true;
     });
   }
+  let swReg = null;
   if ("serviceWorker" in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
+    let swReloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController || swReloading) return;
+      swReloading = true;
+      location.reload();
+    });
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
+      navigator.serviceWorker
+        .register("./sw.js", { updateViaCache: "none" })
+        .then((reg) => {
+          swReg = reg;
+        })
+        .catch(() => {});
     });
   }
 
@@ -991,18 +1035,49 @@
   })() || "overview";
   setTab(initTab);
   loadAll();
-  setInterval(refreshLiveSpot, 15000);
-  let lastHourlyPollAt = 0;
+
+  function isSnapshotBehind(builtTsSec, nowMs) {
+    const d = new Date(nowMs);
+    const cand = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), 11, 0, 0);
+    const slot = nowMs >= cand ? cand : cand - 3600000;
+    const builtMs = (builtTsSec || 0) * 1000;
+    return !builtMs || (nowMs >= slot + 90000 && builtMs < slot - 60000);
+  }
+
+  function syncOnWake(forceAll = false) {
+    const nowMs = Date.now();
+    renderMetaStrip();
+    if (navigator.onLine === false) return;
+    swReg?.update?.().catch(() => {});
+    if (forceAll || (isSnapshotBehind(STATE.metrics?.built_ts, nowMs) && nowMs - lastHourlyPollAt >= 45000)) {
+      loadAll();
+    } else if (nowMs - lastSpotPollAt >= 5000) {
+      refreshLiveSpot();
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") syncOnWake(false);
+  });
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) syncOnWake(false);
+  });
+  window.addEventListener("focus", () => syncOnWake(false));
+  window.addEventListener("online", () => syncOnWake(true));
+  window.addEventListener("offline", () => renderMetaStrip());
+
   setInterval(() => {
+    if (document.visibilityState === "hidden") return;
+    refreshLiveSpot();
+  }, 15000);
+
+  setInterval(() => {
+    if (document.visibilityState === "hidden") return;
     const nxt = document.getElementById("nextUpdateText");
     if (nxt && STATE.metrics) {
-      nxt.textContent = formatNextUpdate(STATE.metrics.built_ts);
       const nowMs = Date.now();
-      const d = new Date(nowMs);
-      const cand = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), 11, 0, 0);
-      const builtMs = (STATE.metrics.built_ts || 0) * 1000;
-      if (nowMs >= cand + 60000 && nowMs < cand + 240000 && builtMs < cand - 60000 && nowMs - lastHourlyPollAt >= 45000) {
-        lastHourlyPollAt = nowMs;
+      nxt.textContent = formatNextUpdate(STATE.metrics.built_ts);
+      if (navigator.onLine !== false && isSnapshotBehind(STATE.metrics.built_ts, nowMs) && nowMs - lastHourlyPollAt >= 45000) {
         loadAll();
       }
     }

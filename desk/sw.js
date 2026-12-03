@@ -3,17 +3,17 @@
  * - Leaves external live spot APIs & MP4 range streams untouched
  * - Uses Network-First (no-store) for live market JSON/MD feeds so data is never stale
  */
-const CACHE_NAME = "btc-companion-desk-v16";
+const CACHE_NAME = "btc-companion-desk-v17";
 const SCOPE_PREFIX = new URL("./", self.location).pathname;
 
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./style.css?v=16",
-  "./lang.js?v=16",
-  "./traps_i18n.js?v=16",
-  "./app.js?v=16",
+  "./style.css?v=17",
+  "./lang.js?v=17",
+  "./traps_i18n.js?v=17",
+  "./app.js?v=17",
   "./data/spot_traps.json",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
@@ -80,7 +80,7 @@ self.addEventListener("fetch", (event) => {
 
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: "no-cache" })
         .then((res) => {
           if (res && res.ok) {
             const clone = res.clone();
@@ -94,16 +94,17 @@ self.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    caches.match(req).then(
-      (cached) =>
-        cached ||
-        fetch(req).then((res) => {
-          if (res && res.ok && url.pathname.startsWith(SCOPE_PREFIX)) {
+    caches.match(req).then((cached) => {
+      const netFetch = fetch(req, { cache: "no-cache" })
+        .then((res) => {
+          if (res && res.ok && res.type === "basic" && url.pathname.startsWith(SCOPE_PREFIX)) {
             const clone = res.clone();
             caches.open(CACHE_NAME).then((c) => c.put(req, clone)).catch(() => {});
           }
           return res;
         })
-    )
+        .catch(() => cached);
+      return cached || netFetch;
+    })
   );
 });

@@ -1664,12 +1664,16 @@
       avwap_low: "AVWAP Low",
       install_btn: "+ Install App",
       install_ios: "To install on iPhone/iPad: tap Share (↑) in Safari, then tap 'Add to Home Screen'.",
+      offline_badge: "OFFLINE",
+      retry_btn: "Retry",
     },
     zh: {
       avwap_high: "锚定VWAP(高点)",
       avwap_low: "锚定VWAP(低点)",
       install_btn: "+ 安装应用",
       install_ios: "在 iPhone/iPad 上安装：点击 Safari 底/顶部的分享图标 (↑)，选择「添加到主屏幕」。",
+      offline_badge: "离线",
+      retry_btn: "重试",
     },
     id: {
       lbl_cb_live: "Premi Coinbase (Langsung)",
@@ -1677,24 +1681,32 @@
       avwap_low: "AVWAP Dasar",
       install_btn: "+ Pasang Aplikasi",
       install_ios: "Pasang di iPhone/iPad: ketuk tombol Bagikan (↑) di Safari, lalu pilih 'Tambahkan ke Layar Utama'.",
+      offline_badge: "OFFLINE",
+      retry_btn: "Coba Lagi",
     },
     ko: {
       avwap_high: "AVWAP 고점",
       avwap_low: "AVWAP 저점",
       install_btn: "+ 앱 설치",
       install_ios: "iPhone/iPad 설치: Safari 공유(↑) 버튼을 누른 뒤 '홈 화면에 추가'를 선택하세요.",
+      offline_badge: "오프라인",
+      retry_btn: "다시 시도",
     },
     ja: {
       avwap_high: "AVWAP 高値",
       avwap_low: "AVWAP 安値",
       install_btn: "+ アプリをインストール",
       install_ios: "iPhone/iPad での導入：Safari の共有ボタン (↑) を押し、「ホーム画面に追加」を選択してください。",
+      offline_badge: "オフライン",
+      retry_btn: "再試行",
     },
     es: {
       avwap_high: "AVWAP Máximo",
       avwap_low: "AVWAP Mínimo",
       install_btn: "+ Instalar App",
       install_ios: "En iPhone/iPad: pulsa Compartir (↑) en Safari y elige 'Añadir a pantalla de inicio'.",
+      offline_badge: "SIN CONEXIÓN",
+      retry_btn: "Reintentar",
     },
     fr: {
       lbl_cb_live: "Prime Coinbase (En direct)",
@@ -1702,6 +1714,8 @@
       avwap_low: "AVWAP Creux",
       install_btn: "+ Installer l'App",
       install_ios: "Sur iPhone/iPad : touchez Partager (↑) dans Safari puis « Sur l'écran d'accueil ».",
+      offline_badge: "HORS LIGNE",
+      retry_btn: "Réessayer",
     },
   };
   Object.keys(POLISH).forEach((code) => {
