@@ -6,6 +6,7 @@ and then independently execute Stages 1-3.
 
 Zero opinion words. Every derived or estimated value is explicitly labelled.
 """
+import json
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -116,6 +117,88 @@ def _num(v, dp=None):
     return round(fv, dp) if dp is not None else fv
 
 
+def _vp_bundle(vp):
+    """Format a Volume Profile result into (metrics_dict, markdown_lines)."""
+    if not vp:
+        return None, []
+    n_days = round(vp["bars"] / 24.0)
+    hvn_s = ", ".join(f"${x:,.0f}" for x in vp.get("hvns") or []) or "none"
+    lvn_s = ", ".join(f"${x:,.0f}" for x in vp.get("lvns") or []) or "none"
+    lines = [
+        f"- Volume Profile {n_days}D (DERIVED from {vp['bars']} closed 1H bars, $100 bins, 70% VA): "
+        f"POC ${vp['poc']:,.0f} · VAH ${vp['vah']:,.0f} · VAL ${vp['val']:,.0f}",
+        f"- Volume Profile {n_days}D interior nodes (DERIVED, $100 bins): HVN [{hvn_s}] · LVN [{lvn_s}]",
+    ]
+    meta = {
+        "days": n_days,
+        "bars": int(vp["bars"]),
+        "bin_size_usd": 100.0,
+        "va_pct": 0.70,
+        "poc": _num(vp["poc"], 2),
+        "vah": _num(vp["vah"], 2),
+        "val": _num(vp["val"], 2),
+        "hvns": [_num(x, 2) for x in (vp.get("hvns") or [])],
+        "lvns": [_num(x, 2) for x in (vp.get("lvns") or [])],
+        "bins": [{"p": _num(b["p"], 2), "v": _num(b["v"], 2)} for b in (vp.get("bins") or [])],
+    }
+    return meta, lines
+
+
+def _load_usd_calendar(con, extras, now_ts):
+    """Load USD High/Medium calendar from live run or recent meta_kv store (<=48h tolerance)."""
+    live_cal = extras.get("usd-calendar") or {}
+    payload = None
+    live_hit = False
+    if live_cal.get("events") is not None and live_cal.get("fetched_ts"):
+        payload = live_cal
+        live_hit = True
+    else:
+        row = con.execute("SELECT value FROM meta_kv WHERE key='usd_calendar'").fetchone()
+        if row and row[0]:
+            try:
+                payload = json.loads(row[0])
+            except Exception:
+                payload = None
+
+    fetched_ts = int(payload["fetched_ts"]) if payload and payload.get("fetched_ts") else None
+    if not payload or not fetched_ts or (now_ts - fetched_ts) > 48 * 3600:
+        reason = "calendar unavailable or >48h stale"
+        return {
+            "status": "UNAVAILABLE",
+            "fetched_ts": fetched_ts,
+            "source": "ForexFactory",
+            "reason": reason,
+            "next_high_ts": None,
+            "next_high_title": None,
+            "next_high_minutes": None,
+            "events": [],
+        }, f"- USD Macro Calendar: UNAVAILABLE — {reason}"
+
+    events = payload.get("events") or []
+    upcoming = [e for e in events if e.get("ts", 0) >= now_ts - 3600]
+    future_high = [e for e in events if e.get("ts", 0) >= now_ts and e.get("impact") == "High"]
+    nxt = future_high[0] if future_high else None
+    nxt_mins = round((nxt["ts"] - now_ts) / 60.0, 1) if nxt else None
+    status = "OK" if live_hit else "CARRIED"
+    if nxt:
+        line = (
+            f"- USD Macro Calendar (ForexFactory, {status}): next High: {nxt['title']} "
+            f"({nxt['utc']}, in {nxt_mins / 60.0:.1f}h) · upcoming High/Med: {len(upcoming)}"
+        )
+    else:
+        line = f"- USD Macro Calendar (ForexFactory, {status}): no upcoming High event · upcoming High/Med: {len(upcoming)}"
+    return {
+        "status": status,
+        "fetched_ts": fetched_ts,
+        "source": "ForexFactory",
+        "reason": None,
+        "next_high_ts": nxt["ts"] if nxt else None,
+        "next_high_title": nxt["title"] if nxt else None,
+        "next_high_minutes": nxt_mins,
+        "events": upcoming[:20],
+    }, line
+
+
 def build(con, extras=None, now_ts=None, pack_no=1):
     """Build deterministic data-only markdown + structured metadata dict."""
     extras = extras or {}
@@ -146,6 +229,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     m_h4 = None
     m_h1 = None
     m_vp = None
+    m_vp7 = None
 
     if d1:
         closes_1d = [b[4] for b in d1]
@@ -325,28 +409,15 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "anchored_vwap_swing_low": av_lo_meta,
         }
 
-        # Derived 30D Volume Profile (POC / VAH / VAL + HVN / LVN) from closed 1H bars
+        # Derived 30D + 7D Volume Profiles (POC / VAH / VAL + HVN / LVN + histogram bins) from closed 1H bars
         vp = C.volume_profile(h1[-720:], bin_size=100.0, va_pct=0.70) if len(h1) >= 168 else None
-        if vp:
-            n_days = round(vp["bars"] / 24.0)
-            s1_lines.append(
-                f"- Volume Profile {n_days}D (DERIVED from {vp['bars']} closed 1H bars, $100 bins, 70% VA): "
-                f"POC ${vp['poc']:,.0f} · VAH ${vp['vah']:,.0f} · VAL ${vp['val']:,.0f}"
-            )
-            hvn_s = ", ".join(f"${x:,.0f}" for x in vp.get("hvns") or []) or "none"
-            lvn_s = ", ".join(f"${x:,.0f}" for x in vp.get("lvns") or []) or "none"
-            s1_lines.append(f"- Volume Profile {n_days}D interior nodes (DERIVED, $100 bins): HVN [{hvn_s}] · LVN [{lvn_s}]")
-            m_vp = {
-                "days": n_days,
-                "bars": int(vp["bars"]),
-                "bin_size_usd": 100.0,
-                "va_pct": 0.70,
-                "poc": _num(vp["poc"], 2),
-                "vah": _num(vp["vah"], 2),
-                "val": _num(vp["val"], 2),
-                "hvns": [_num(x, 2) for x in (vp.get("hvns") or [])],
-                "lvns": [_num(x, 2) for x in (vp.get("lvns") or [])],
-            }
+        m_vp, vp_lines = _vp_bundle(vp)
+        s1_lines.extend(vp_lines)
+
+        vp7 = C.volume_profile(h1[-168:], bin_size=100.0, va_pct=0.70) if len(h1) >= 168 else None
+        m_vp7, vp7_lines = _vp_bundle(vp7)
+        if m_vp7 and (not m_vp or m_vp["bars"] != m_vp7["bars"]):
+            s1_lines.extend(vp7_lines)
 
     st1, ah1 = _section_status("structure", s1_stamp, bool(s1_lines), now_ts)
     sections_meta.append({"id": "structure", "title": "1 STRUCTURE · own closed UTC klines", "stamp": s1_stamp, "age_h": ah1, "status": st1})
@@ -360,6 +431,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "h4": m_h4,
         "h1": m_h1,
         "volume_profile": m_vp,
+        "volume_profile_7d": m_vp7,
     }
 
     # ------------------------------------------------------------ 2. SPOT LIQUIDITY & ORDER FLOW
@@ -863,6 +935,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
                 s6_lines.append(f"- BTC–SPX correlation ({win}d closed daily returns, DERIVED): {fmt_signed(corr, 2)}")
                 m_corr = {"window_days": int(win), "value": _num(corr, 4)}
 
+    m_usd_cal, cal_line = _load_usd_calendar(con, extras, now_ts)
+    s6_lines.append(cal_line)
+
     s6_stamp = max(macro_stamps) if macro_stamps else 0
     st6, ah6 = _section_status("macro", s6_stamp, bool(macro_stamps), now_ts)
     sections_meta.append({"id": "macro", "title": "6 MACRO · Yahoo + FRED", "stamp": s6_stamp, "age_h": ah6, "status": st6})
@@ -876,6 +951,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "vix": m_vix,
         "spx": m_spx,
         "btc_spx_corr": m_corr,
+        "usd_calendar": m_usd_cal,
     }
 
     # ------------------------------------------------------------ 7. COMPARABILITY

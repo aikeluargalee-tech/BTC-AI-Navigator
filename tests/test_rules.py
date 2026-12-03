@@ -218,6 +218,69 @@ def test_algoros_sopr_parser():
     assert _sources._parse_algoros_page("<html>broken</html>", now_s=now_s) == (None, None), "Broken HTML accepted"
 
 
+def test_volume_profile_bins_and_7d():
+    """volume_profile() returns ascending bins and pack.build() emits both 30D and 7D profiles."""
+    import compute as _compute
+    import pack as _pack
+    import store as _store
+
+    db = ROOT / "navigator.db"
+    if not db.exists():
+        return
+    con = _store.connect(str(db))
+    _, meta = _pack.build(con, {}, now_ts=1796272234, pack_no=1)
+    con.close()
+    st = meta["metrics"]["structure"]
+    vp30 = st.get("volume_profile")
+    vp7 = st.get("volume_profile_7d")
+    assert vp30 and vp7, "Expected both volume_profile (30D) and volume_profile_7d (7D)"
+    assert vp30["bars"] >= vp7["bars"] == 168, f"Expected 7D VP 168 bars, got {vp7['bars']}"
+    for label, vp in (("30D", vp30), ("7D", vp7)):
+        bins = vp.get("bins") or []
+        assert len(bins) >= 10, f"{label} VP bins unexpectedly empty"
+        assert all(bins[i]["p"] < bins[i + 1]["p"] for i in range(len(bins) - 1)), f"{label} bins not strictly ascending"
+        assert vp["val"] <= vp["poc"] <= vp["vah"], f"{label} VAL/POC/VAH out of order"
+    # Verify raw compute return also includes bins
+    sample = [(i * 3600, 60000.0, 60300.0, 59900.0, 60100.0, 50.0) for i in range(30)]
+    raw_vp = _compute.volume_profile(sample, bin_size=100.0)
+    assert raw_vp and "bins" in raw_vp and len(raw_vp["bins"]) > 0
+
+
+def test_usd_calendar_parser_and_fail_closed():
+    """USD calendar parser filters to High/Medium USD events and pack.build() fails closed when stale/absent."""
+    import pack as _pack
+    import sources as _sources
+    import store as _store
+
+    raw = [
+        {"country": "EUR", "impact": "High", "title": "ECB Rate", "date": "2026-12-04T08:30:00-05:00"},
+        {"country": "USD", "impact": "Low", "title": "Noise", "date": "2026-12-04T08:30:00-05:00"},
+        {"country": "USD", "impact": "High", "title": "Non-Farm Employment Change", "date": "2026-12-04T08:30:00-05:00", "forecast": "92K", "previous": "165K"},
+        {"country": "USD", "impact": "Medium", "title": "ISM Services PMI", "date": "bad-date"},
+    ]
+    ev = _sources._parse_ff_calendar_events(raw)
+    assert len(ev) == 1, f"Expected 1 valid USD High/Med event, got {ev}"
+    assert ev[0]["utc"] == "2026-12-04 13:30 UTC" and ev[0]["title"] == "Non-Farm Employment Change"
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "cal.db"))
+        now_s = 1796272234
+        # 1. Absent -> UNAVAILABLE
+        _, m0 = _pack.build(con, {}, now_ts=now_s, pack_no=1)
+        uc0 = m0["metrics"]["macro"]["usd_calendar"]
+        assert uc0["status"] == "UNAVAILABLE" and uc0["events"] == []
+        # 2. Live OK -> OK with next_high_minutes > 0
+        _, m1 = _pack.build(con, {"usd-calendar": {"fetched_ts": now_s, "events": ev}}, now_ts=now_s, pack_no=1)
+        uc1 = m1["metrics"]["macro"]["usd_calendar"]
+        assert uc1["status"] == "OK" and uc1["next_high_title"] == "Non-Farm Employment Change" and uc1["next_high_minutes"] > 0
+        # 3. Stored >48h ago -> fail-closed UNAVAILABLE
+        con.execute("INSERT OR REPLACE INTO meta_kv VALUES ('usd_calendar', ?)", (json.dumps({"fetched_ts": now_s - 49 * 3600, "events": ev}),))
+        con.commit()
+        _, m2 = _pack.build(con, {}, now_ts=now_s, pack_no=1)
+        assert m2["metrics"]["macro"]["usd_calendar"]["status"] == "UNAVAILABLE"
+        con.close()
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

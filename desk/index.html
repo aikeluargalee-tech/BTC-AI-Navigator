@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0043ce">
+  <meta name="description" content="BTC Desktop v4 — 5-tab spot trading workstation powered directly by BTC-AI-Navigator metrics.json, data.md, and BTC-GATE-Protocol.">
+  <title>BTC Desktop v4 — Navigator Workstation</title>
+  <link rel="icon" type="image/png" href="./assets/btc-desktop-v4-icon.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="wrap">
+    <div class="ws-titlebar">
+      <a class="ws-brand" href="./">
+        <img src="./assets/btc-desktop-v4-icon.png" width="20" height="20" alt="BTC Desktop v4">
+        <span data-i18n="brand">BTC DESKTOP v4</span>
+      </a>
+      <div class="ws-title-actions">
+        <button type="button" class="ws-ctrl" id="btnRefresh" data-i18n="refresh_btn">Refresh Feed</button>
+        <a class="ws-ctrl" href="../" data-i18n="pack_link">Classic Pack ↗</a>
+      </div>
+    </div>
+
+    <div class="top-bar">
+      <div class="lang-bar" id="langBar" role="group" aria-label="Language">
+        <button type="button" class="lang-btn active" data-lang="en" title="English"><img src="./assets/flags/en.png" width="24" height="16" alt="EN"></button>
+        <button type="button" class="lang-btn" data-lang="zh" title="中文"><img src="./assets/flags/zh.png" width="24" height="16" alt="ZH"></button>
+        <button type="button" class="lang-btn" data-lang="id" title="Indonesia"><img src="./assets/flags/id.png" width="24" height="16" alt="ID"></button>
+        <button type="button" class="lang-btn" data-lang="ko" title="한국어"><img src="./assets/flags/ko.png" width="24" height="16" alt="KO"></button>
+        <button type="button" class="lang-btn" data-lang="ja" title="日本語"><img src="./assets/flags/ja.png" width="24" height="16" alt="JA"></button>
+        <button type="button" class="lang-btn" data-lang="es" title="Español"><img src="./assets/flags/es.png" width="24" height="16" alt="ES"></button>
+        <button type="button" class="lang-btn" data-lang="fr" title="Français"><img src="./assets/flags/fr.png" width="24" height="16" alt="FR"></button>
+      </div>
+      <div class="meta-strip" id="metaStrip">
+        <span data-i18n="loading">Loading BTC-AI-Navigator telemetry...</span>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist" aria-label="Desk Modules">
+      <button type="button" class="tab-btn active" data-tab="overview" role="tab" aria-selected="true" data-i18n="tab_1">1 · Decision &amp; Spot</button>
+      <button type="button" class="tab-btn" data-tab="structure" role="tab" aria-selected="false" data-i18n="tab_2">2 · Structure &amp; VP</button>
+      <button type="button" class="tab-btn" data-tab="flows" role="tab" aria-selected="false" data-i18n="tab_3">3 · Derivs &amp; Flows</button>
+      <button type="button" class="tab-btn" data-tab="traps" role="tab" aria-selected="false" data-i18n="tab_4">4 · Calendar &amp; Traps</button>
+      <button type="button" class="tab-btn" data-tab="ai" role="tab" aria-selected="false" data-i18n="tab_5">5 · AI Packet</button>
+    </nav>
+
+    <section class="tab-panel active" id="tab-overview"></section>
+    <section class="tab-panel" id="tab-structure"></section>
+    <section class="tab-panel" id="tab-flows"></section>
+    <section class="tab-panel" id="tab-traps"></section>
+    <section class="tab-panel" id="tab-ai"></section>
+  </div>
+
+  <script src="./lang.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

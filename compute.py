@@ -292,6 +292,7 @@ def volume_profile(bars, bin_size=100.0, va_pct=0.70):
         "val": val_key * bin_size,
         "hvns": sorted((k + 0.5) * bin_size for k in hvns),
         "lvns": sorted((k + 0.5) * bin_size for k in lvns),
+        "bins": [{"p": round((k + 0.5) * bin_size, 2), "v": round(bins[k], 2)} for k in sorted_keys],
         "bin_size": bin_size,
         "bars": len(bars),
     }

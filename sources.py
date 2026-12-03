@@ -808,3 +808,91 @@ def fred_macro(con):
         except Exception as e:
             fails.append(f"{sid}: {type(e).__name__}")
     return CollectResult("fred", got > 0, stamp, got, note="; ".join(fails))
+
+
+# ---------------------------------------------------------------- 7. USD MACRO CALENDAR
+
+FF_CALENDAR_URLS = (
+    "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
+    "https://nfs.faireconomy.media/ff_calendar_nextweek.json",
+)
+
+
+def _parse_ff_calendar_events(raw_items):
+    """Parse USD High/Medium impact macro events from ForexFactory JSON feed."""
+    if not isinstance(raw_items, list):
+        return []
+    seen = set()
+    events = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        if (item.get("country") or "").upper() != "USD":
+            continue
+        impact = (item.get("impact") or "").strip().title()
+        if impact not in ("High", "Medium"):
+            continue
+        title = (item.get("title") or "").strip()
+        raw_dt = (item.get("date") or "").strip()
+        if not (title and raw_dt):
+            continue
+        try:
+            dt = datetime.fromisoformat(raw_dt)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            dt_utc = dt.astimezone(timezone.utc)
+            ts = int(dt_utc.timestamp())
+        except Exception:
+            continue
+        key = (ts, title)
+        if key in seen:
+            continue
+        seen.add(key)
+        events.append({
+            "ts": ts,
+            "utc": dt_utc.strftime("%Y-%m-%d %H:%M UTC"),
+            "impact": impact,
+            "title": title,
+            "forecast": (item.get("forecast") or "").strip(),
+            "previous": (item.get("previous") or "").strip(),
+        })
+    events.sort(key=lambda e: (e["ts"], 0 if e["impact"] == "High" else 1, e["title"]))
+    return events
+
+
+def usd_calendar(con):
+    """Fetch upcoming USD High/Medium macro releases from ForexFactory (best-effort cached in meta_kv)."""
+    now_s = int(time.time())
+    all_raw = []
+    errors = []
+    primary_ok = False
+    for idx, url in enumerate(FF_CALENDAR_URLS):
+        try:
+            data = _get(url, timeout=15)
+            if isinstance(data, list):
+                all_raw.extend(data)
+                if idx == 0:
+                    primary_ok = True
+            elif idx == 0:
+                errors.append("thisweek: invalid JSON")
+        except urllib.error.HTTPError as e:
+            if idx == 0 or e.code != 404:
+                errors.append(f"{'thisweek' if idx == 0 else 'nextweek'}: HTTP {e.code}")
+        except Exception as e:
+            errors.append(f"{'thisweek' if idx == 0 else 'nextweek'}: {type(e).__name__}")
+
+    if not primary_ok and not all_raw:
+        return CollectResult("usd-calendar", False, note="; ".join(errors) or "calendar unavailable")
+
+    events = _parse_ff_calendar_events(all_raw)
+    payload = {"fetched_ts": now_s, "events": events}
+    con.execute("INSERT OR REPLACE INTO meta_kv VALUES ('usd_calendar', ?)", (json.dumps(payload, ensure_ascii=False),))
+    con.commit()
+    return CollectResult(
+        "usd-calendar",
+        True,
+        now_s,
+        len(events),
+        note="; ".join(errors),
+        extra=payload,
+    )
