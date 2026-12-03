@@ -54,13 +54,11 @@
     gate: null,
     traps: null,
     promptDeep: "",
-    promptQuick: "",
     liveSpot: null,
     uiMode: "simple",
     activeTab: "overview",
     vpWindow: "30d",
     trapPillar: "ALL",
-    aiMode: "deep",
     error: "",
   };
 
@@ -594,48 +592,37 @@
     `;
   }
 
-  function buildDisruptionPrompt() {
-    const now = Date.now();
-    const start = now - 6 * 3600 * 1000;
-    const meta = window.DeskI18n?.getMeta();
-    const langLine = meta && meta.code !== "en" ? `Respond in ${meta.aiName}.\n\n` : "";
-    return (
-      langLine +
-      `Scan Window: ${fmtTsPair(start / 1000)} -> ${fmtTsPair(now / 1000)}\n` +
-      `# BTC 6H DISRUPTION SCANNER & 72H FORWARD CALENDAR\n\n` +
-      `Report only HIGH or CRITICAL macro, crypto, geopolitical, or regulatory events from the last 6 hours with exact UTC+SGT timestamps and source URLs, plus all scheduled Tier-1 catalysts (FOMC, CPI, PPI, NFP, options expiry) in the next 72 hours.\n` +
-      `State "NONE LAST 6H" if quiet; do not predict BTC price or invent facts.`
-    );
-  }
-
   function currentPacketText() {
     const raw = (STATE.dataMd || "").trim();
-    if (STATE.aiMode === "data") return raw || "data.md unavailable.";
-    if (STATE.aiMode === "quick") return raw ? `${raw}\n\n---\n\n${STATE.promptQuick.trim()}` : STATE.promptQuick.trim();
-    if (STATE.aiMode === "scanner") return buildDisruptionPrompt();
-    return raw ? `${raw}\n\n---\n\n${STATE.promptDeep.trim()}` : STATE.promptDeep.trim();
+    const deep = (STATE.promptDeep || "").trim();
+    if (!raw && !deep) return "Loading data.md + Deep Assessment (v1.1)...";
+    return raw && deep ? `${raw}\n\n---\n\n${deep}` : (raw || deep);
   }
 
   function renderAi() {
     const host = document.getElementById("tab-ai");
     const txt = currentPacketText();
     host.innerHTML = `
-      ${banner(5, "hdr_5", "AI PACKET & PROMPT HUB", "hdr_5_sub", "Prompt-free data.md paired with Navigator v1.1, Quick Cockpit, or live 6H Disruption Scanner.")}
+      ${banner(5, "hdr_5", "AI DEEP ANALYSIS PACKET", "hdr_5_sub", "One ready-to-paste bundle: today's live market snapshot (data.md) + Deep Assessment (v1.1).")}
 
-      <div class="card">
-        <h3><span>Select Output Mode</span> <span class="badge">${txt.length.toLocaleString()} chars</span></h3>
-        <div class="actions">
-          <button type="button" class="btn ${STATE.aiMode === "deep" ? "active" : ""}" data-ai-mode="deep">Deep Assessment (v1.1 + data.md)</button>
-          <button type="button" class="btn ${STATE.aiMode === "quick" ? "active" : ""}" data-ai-mode="quick">Quick Cockpit (v1.0 + data.md)</button>
-          <button type="button" class="btn ${STATE.aiMode === "data" ? "active" : ""}" data-ai-mode="data">Pure Data Only (data.md)</button>
-          <button type="button" class="btn ${STATE.aiMode === "scanner" ? "active" : ""}" data-ai-mode="scanner">6H Disruption Scanner</button>
+      <div class="plain-card" style="margin-bottom:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <b style="font-size:13px;">${esc(tr("ai_card_title", "Deep Assessment (v1.1 + data.md)"))}</b>
+          <span class="badge acc">${txt.length.toLocaleString()} chars</span>
         </div>
+        <ul class="flag-list" style="list-style:none;padding-left:0;margin-bottom:10px;">
+          <li>${esc(tr("ai_how_1", "1. Includes all live closed-UTC prices, ETF flows, on-chain SOPR & macro data plus expert AI instructions."))}</li>
+          <li>${esc(tr("ai_how_2", "2. Click [Copy Packet to AI] below to copy everything at once."))}</li>
+          <li>${esc(tr("ai_how_3", "3. Paste straight into your AI chat (ChatGPT, Gemini, Claude, or Grok) — no extra prompt needed."))}</li>
+        </ul>
         <div class="actions">
-          <button type="button" class="btn btn-primary" id="btnCopyAi">${esc(tr("copy_btn", "[Copy Packet]"))}</button>
-          <button type="button" class="btn" id="btnDlAi">${esc(tr("dl_btn", "[Download .MD]"))}</button>
+          <button type="button" class="btn btn-primary" id="btnCopyAi">${esc(tr("copy_btn", "[Copy Packet to AI]"))}</button>
           <span class="mut" id="aiCopyMsg"></span>
         </div>
-        <pre class="pre-box">${esc(txt)}</pre>
+        <details class="trap-item pro-only" style="margin-bottom:0;">
+          <summary>Preview Packet (${txt.length.toLocaleString()} chars)</summary>
+          <pre class="pre-box" style="margin-top:8px;">${esc(txt)}</pre>
+        </details>
       </div>
     `;
   }
@@ -709,19 +696,17 @@
     const gateUrl = gateParam || (location.hostname.endsWith(".github.io") ? "/BTC-GATE-Protocol/pack.json" : null);
 
     try {
-      const [metrics, dataMd, traps, deepP, quickP, gate] = await Promise.all([
+      const [metrics, dataMd, traps, deepP, gate] = await Promise.all([
         fetchJson("../metrics.json"),
         fetchText("../data.md").catch(() => ""),
         fetchJson("./data/spot_traps.json").catch(() => null),
         fetchText("../prompts/btc-ai-trading-navigator-v1.1.md").catch(() => ""),
-        fetchText("../prompts/btc-ai-trading-navigator-quick-v1.0.md").catch(() => ""),
         gateUrl ? fetchJson(gateUrl).catch(() => null) : Promise.resolve(null),
       ]);
       STATE.metrics = metrics;
       STATE.dataMd = dataMd;
       STATE.traps = traps;
       STATE.promptDeep = deepP;
-      STATE.promptQuick = quickP;
       STATE.gate = gate;
     } catch (err) {
       STATE.error = err.message || String(err);
@@ -771,27 +756,23 @@
       renderTraps();
       return;
     }
-    const aiBtn = e.target.closest("button[data-ai-mode]");
-    if (aiBtn) {
-      STATE.aiMode = aiBtn.dataset.aiMode;
-      renderAi();
-      return;
-    }
     if (e.target.id === "btnCopyAi") {
       const txt = currentPacketText();
-      navigator.clipboard?.writeText?.(txt).then(() => {
+      const showCopied = () => {
         const msg = document.getElementById("aiCopyMsg");
-        if (msg) msg.textContent = tr("copied", "Copied!");
-      });
-      return;
-    }
-    if (e.target.id === "btnDlAi") {
-      const txt = currentPacketText();
-      const blob = new Blob([txt], { type: "text/markdown;charset=utf-8" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `btc-navigator-${STATE.aiMode}.md`;
-      a.click();
+        if (msg) msg.textContent = tr("copied", "Copied! Paste into your AI chat for deep analysis.");
+      };
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(txt).then(showCopied).catch(() => {});
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        showCopied();
+      }
       return;
     }
     if (e.target.id === "btnRefresh") {
