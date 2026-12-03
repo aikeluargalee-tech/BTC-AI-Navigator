@@ -56,11 +56,22 @@
     promptDeep: "",
     promptQuick: "",
     liveSpot: null,
+    uiMode: "simple",
     activeTab: "overview",
     vpWindow: "30d",
     trapPillar: "ALL",
     aiMode: "deep",
     error: "",
+  };
+
+  const hintBox = (key, fb) => `<div class="hint-line">${esc(tr(key, fb))}</div>`;
+
+  const tpl = (key, fb, vars) => {
+    let s = tr(key, fb);
+    for (const [k, v] of Object.entries(vars || {})) {
+      s = s.replaceAll(`{${k}}`, String(v));
+    }
+    return s;
   };
 
   function banner(num, titleKey, titleFb, subKey, subFb) {
@@ -87,6 +98,72 @@
       ${!m.complete ? `<span class="badge warn">PARTIAL</span>` : ""}
       <span>Updated: ${esc(m.built)}</span>
       ${spotRef ? `<span>Spot: <b>${fmtUsd(spotRef, 2)}</b></span>` : ""}
+    `;
+  }
+
+  function renderPlainRead(m, g) {
+    const d1 = m.structure?.d1 || {};
+    const h4 = m.structure?.h4 || {};
+    const vp = m.structure?.volume_profile || {};
+    const fl = m.flows || {};
+    const oc = m.onchain || {};
+    const cal = m.macro?.usd_calendar || {};
+
+    const dist = d1.dist_sma200_pct;
+    const h4Adx = h4.adx14;
+    const etf5 = fl.us_spot_etf_netflow_usd?.["5d"];
+    const sopr = oc.sopr;
+    const calSoon = cal.next_high_minutes != null && cal.next_high_minutes <= 1440;
+
+    let postureCls = "warn";
+    let postureKey = "posture_mixed";
+    if ((dist != null && dist < 0 && etf5 != null && etf5 < 0) || calSoon) {
+      postureCls = "dn";
+      postureKey = "posture_wait";
+    } else if (dist != null && dist > 0 && (etf5 == null || etf5 >= 0) && !calSoon) {
+      postureCls = "up";
+      postureKey = "posture_up";
+    }
+
+    const h4s = h4Adx != null && h4Adx < 18 ? tr("h4_chop", "moving sideways") : tr("h4_trend", "trending cleanly");
+    const trendTxt = tpl(dist != null && dist < 0 ? "t_trend_dn" : "t_trend_up", "", {
+      dist: dist != null ? fmtSigned(dist, 1, "%") : "N/A",
+      h4s,
+    });
+    const etfTxt = etf5 != null
+      ? tpl(etf5 < 0 ? "t_etf_out" : "t_etf_in", "", { etf5: fmtSignedUsd(etf5, 1) })
+      : "";
+    const soprTxt = sopr != null
+      ? tpl(sopr < 1 ? "t_sopr_loss" : "t_sopr_gain", "", { sopr: fmtNum(sopr, 3) })
+      : "";
+    const riskTxt = calSoon
+      ? tpl("t_cal_soon", "", { title: cal.next_high_title || "USD Data", hrs: (cal.next_high_minutes / 60).toFixed(1) })
+      : tr("t_cal_ok", "No urgent High-impact US macro release inside 24h.");
+
+    const ceilPx = g?.anchors?.resistance?.price || vp.vah;
+    const fairPx = vp.poc;
+    const floorPx = g?.anchors?.support?.price || vp.val;
+    const cutPx = g?.anchors?.invalidation?.price;
+
+    return `
+      <div class="plain-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <b style="font-size:13px;">${esc(tr("plain_title", "Plain-English Market Read"))}</b>
+          <span class="badge ${postureCls}" style="font-size:11px;padding:3px 8px;">${esc(tr(postureKey, "CAUTIOUS"))}</span>
+        </div>
+        <div class="plain-points">
+          <div class="plain-point"><strong>${esc(tr("lbl_trend", "1. Trend & Momentum"))}</strong>${esc(trendTxt)}</div>
+          <div class="plain-point"><strong>${esc(tr("lbl_money", "2. Big Money & Holders"))}</strong>${esc(`${etfTxt} ${soprTxt}`.trim())}</div>
+          <div class="plain-point"><strong>${esc(tr("lbl_risk", "3. Next Major Catalyst"))}</strong>${esc(riskTxt)}</div>
+        </div>
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--muted);margin:6px 0 4px;">${esc(tr("lbl_levels", "Key Price Levels to Watch"))}</div>
+        <div class="grid-${cutPx ? "4" : "3"}">
+          <div class="stat"><div class="k">${esc(tr("lvl_ceil", "Ceiling"))}</div><div class="v dn-txt">${fmtUsd(ceilPx, 0)}</div></div>
+          <div class="stat"><div class="k">${esc(tr("lvl_fair", "High-Volume Magnet (POC)"))}</div><div class="v warn-txt">${fmtUsd(fairPx, 0)}</div></div>
+          <div class="stat"><div class="k">${esc(tr("lvl_floor", "Floor (Support)"))}</div><div class="v up-txt">${fmtUsd(floorPx, 0)}</div></div>
+          ${cutPx ? `<div class="stat"><div class="k">${esc(tr("lvl_cut", "Invalidation"))}</div><div class="v dn-txt">${fmtUsd(cutPx, 0)}</div></div>` : ""}
+        </div>
+      </div>
     `;
   }
 
@@ -148,7 +225,8 @@
         : "No High event pending";
 
     host.innerHTML = `
-      ${banner(1, "hdr_1", "DECISION & SPOT TAPE", "hdr_1_sub", "BTC-AI-Navigator telemetry + BTC-GATE-Protocol G→A→T→E decision filter.")}
+      ${banner(1, "hdr_1", "DECISION & SPOT TAPE", "hdr_1_sub", "Plain-English market health check first, followed by live prices and key levels.")}
+      ${renderPlainRead(m, g)}
 
       <div class="card">
         <h3>
@@ -156,22 +234,19 @@
           <span class="badge ${agree ? "up" : "warn"}">${agree ? "VENUES AGREE" : "SPREAD ELEVATED"} (${fmtNum(spread, 2, "%")})</span>
         </h3>
         <div class="grid-4" style="margin-bottom:8px;">
-          ${vKeys.map((k) => `<div class="stat"><div class="k">${esc(k.toUpperCase())}</div><div class="v">${fmtUsd(venues[k], 2)}</div><div class="sub">${STATE.liveSpot?.[k] ? "Live browser tick" : "Pack snapshot"}</div></div>`).join("")}
+          ${vKeys.map((k) => `<div class="stat"><div class="k">${esc(k.toUpperCase())}</div><div class="v">${fmtUsd(venues[k], 2)}</div><div class="sub">${STATE.liveSpot?.[k] ? "Live tick" : "Snapshot"}</div></div>`).join("")}
         </div>
-        <div class="grid-3">
+        <div class="grid-3 pro-only">
           <div class="stat"><div class="k">Coinbase Premium (Live)</div><div class="v ${Number(sf.coinbase_premium_bps) >= 0 ? "up-txt" : "dn-txt"}">${fmtSigned(sf.coinbase_premium_bps, 2, " bps")}</div><div class="sub">${fmtSignedUsd(sf.coinbase_premium_usd, 2)}</div></div>
           <div class="stat"><div class="k">Coinbase Premium (24H Avg)</div><div class="v">${fmtSigned(sf.coinbase_premium_24h_avg_bps, 2, " bps")}</div><div class="sub">7D Avg: ${fmtSigned(sf.coinbase_premium_7d_avg_bps, 2, " bps")}</div></div>
           <div class="stat"><div class="k">Spot Taker Buy Ratio (1D)</div><div class="v">${fmtNum(sf.last_1d_taker_buy_ratio_pct, 2, "%")}</div><div class="sub">Net taker: ${fmtSigned(sf.last_1d_net_taker_btc, 0, " BTC")}</div></div>
         </div>
       </div>
 
-      <div class="card">
-        <h3><span>${esc(tr("gate_title", "BTC-GATE-Protocol (G → A → T → E)"))}</span></h3>
-        ${gateHtml}
-      </div>
+      ${g ? `<div class="card pro-only"><h3><span>${esc(tr("gate_title", "Spot Entry Filter (G → A → T → E)"))}</span></h3>${gateHtml}</div>` : ""}
 
-      <div class="card">
-        <h3><span>${esc(tr("pulse_title", "Key Desk Pulse"))}</span></h3>
+      <div class="card pro-only">
+        <h3><span>${esc(tr("pulse_title", "Key Market Signals Explained"))}</span></h3>
         <div class="grid-4">
           <div class="stat"><div class="k">1D Closed / ADX / RSI</div><div class="v">${fmtUsd(d1.close, 0)}</div><div class="sub">ADX ${fmtNum(d1.adx14, 1)} · RSI ${fmtNum(d1.rsi14, 1)} · 4H Pos ${fmtNum(h4.range_20?.close_pos_pct, 0, "%")}</div></div>
           <div class="stat"><div class="k">US Spot ETF (1D / 5D)</div><div class="v ${Number(fl.us_spot_etf_netflow_usd?.["5d"]) >= 0 ? "up-txt" : "dn-txt"}">${fmtSignedUsd(fl.us_spot_etf_netflow_usd?.["1d"], 1)}</div><div class="sub">5D: ${fmtSignedUsd(fl.us_spot_etf_netflow_usd?.["5d"], 1)} · 20D: ${fmtSignedUsd(fl.us_spot_etf_netflow_usd?.["20d"], 1)}</div></div>
@@ -179,6 +254,7 @@
           <div class="stat"><div class="k">MVRV / Algoros SOPR</div><div class="v">${fmtNum(oc.mvrv, 3)} / ${fmtNum(oc.sopr, 3)}</div><div class="sub">Next USD High: ${calText}</div></div>
         </div>
       </div>
+      <div class="simple-note mut" style="margin-bottom:8px;">${esc(tr("pro_note", "Switch to Pro Terminal above to inspect full quant tables."))}</div>
       ${(m.sections || []).some((s) => s.status !== "OK")
         ? `<div class="card">
             <h3><span>Degraded Feeds</span></h3>
@@ -203,7 +279,7 @@
         <div class="stat"><div class="k">VAL</div><div class="v">${fmtUsd(vp.val, 0)}</div><div class="sub">70% Value Area Low</div></div>
         <div class="stat"><div class="k">Interior HVN / LVN</div><div class="v" style="font-size:11px;">HVN: ${(vp.hvns || []).map((x) => fmtUsd(x, 0)).join(", ") || "none"}</div><div class="sub">LVN: ${(vp.lvns || []).map((x) => fmtUsd(x, 0)).join(", ") || "none"}</div></div>
       </div>
-      <div class="vp-hist">
+      <div class="vp-hist pro-only">
         ${rows
           .map((b) => {
             const w = Math.max(1, (b.v / maxV) * 100);
@@ -243,6 +319,7 @@
 
       <div class="card">
         <h3><span>Multi-Timeframe Indicators (Primary: ${esc(st.venue || "—")} ${esc(st.symbol || "")})</span></h3>
+        ${hintBox("hint_adx", "Trend strength & oversold/overbought guide.")}
         <div class="tbl-wrap"><table>
           <thead><tr><th>TF</th><th class="num">Closed Close</th><th class="num">ATR14 (Wilder)</th><th class="num">ADX14 (Wilder)</th><th class="num">RSI14 (Wilder)</th><th>Context</th></tr></thead>
           <tbody>
@@ -275,7 +352,7 @@
       </div>
 
       <div class="grid-2">
-        <div class="card">
+        <div class="card pro-only">
           <h3><span>Observed 1D Fractal Pivots (k=2)</span></h3>
           <div class="tbl-wrap"><table>
             <thead><tr><th>Type</th><th>Date (UTC)</th><th class="num">Price</th><th class="num">vs Spot</th></tr></thead>
@@ -288,6 +365,7 @@
 
         <div class="card">
           <h3><span>${esc(tr("book_title", "Visible L2 Order Book vs Estimated Liquidations"))}</span></h3>
+          ${hintBox("hint_book", "L2 order book is real resting liquidity; liquidations are estimates.")}
           <div style="margin-bottom:8px;"><b>Visible Resting Book</b> (${esc((book.venues || []).join("+") || tr("unavailable", "UNAVAILABLE"))})</div>
           <div class="tbl-wrap"><table style="margin-bottom:10px;">
             <thead><tr><th>Band</th><th class="num">Bid BTC</th><th class="num">Ask BTC</th><th class="num">Imbalance</th></tr></thead>
@@ -311,6 +389,7 @@
             <button type="button" class="btn ${STATE.vpWindow === "7d" ? "active" : ""}" data-vp-win="7d">7D Profile</button>
           </span>
         </h3>
+        ${hintBox("hint_vp", "POC attracts price; VAH/VAL bound the 70% value area.")}
         ${renderHistogram(vp, spot)}
       </div>
     `;
@@ -334,6 +413,8 @@
       <div class="grid-2">
         <div class="card">
           <h3><span>Perpetuals & Executed CVD</span></h3>
+          ${hintBox("hint_funding", "Funding rate guide.")}
+          ${hintBox("hint_cvd", "Spot vs Perp CVD guide.")}
           <div class="grid-2">
             <div class="stat"><div class="k">OKX / Deribit 8h Funding</div><div class="v">${fmtSigned(der.funding_8h_pct?.okx, 4, "%")}</div><div class="sub">Deribit ${fmtSigned(der.funding_8h_pct?.deribit, 4, "%")} · 90D Pct ${fmtNum(der.okx_funding_percentile_90d, 1)}/100</div></div>
             <div class="stat"><div class="k">Perp Open Interest</div><div class="v">${fmtNum(oi.okx_btc, 0, " BTC")}</div><div class="sub">OKX ${fmtUsd(oi.okx_usd, 2)} (4H ${fmtSigned(oi.okx_4h_delta_pct, 2, "%")}, 24H ${fmtSigned(oi.okx_24h_delta_pct, 2, "%")}) · Deribit ${fmtNum(oi.deribit_btc, 0, " BTC")}</div></div>
@@ -344,11 +425,12 @@
 
         <div class="card">
           <h3><span>Deribit Options & Volatility</span></h3>
+          ${hintBox("hint_dvol", "DVOL options fear gauge.")}
           <div class="grid-2" style="margin-bottom:8px;">
             <div class="stat"><div class="k">DVOL & Variance Premium</div><div class="v">${fmtNum(opt.dvol, 2, "%")}</div><div class="sub">${opt.dvol_percentile != null ? `${fmtNum(opt.dvol_percentile, 1)}/100${opt.dvol_window_days != null ? ` (${opt.dvol_window_days}d)` : ""}` : tr("unavailable", "UNAVAILABLE")} · DVOL−RV30 ${fmtSigned(opt.variance_premium, 2, " pts")}</div></div>
             <div class="stat"><div class="k">Target Expiry (${esc(opt.target_expiry || "—")})</div><div class="v">ATM IV ${fmtNum(opt.atm_iv, 1, "%")}</div><div class="sub">Wing Skew ${fmtSigned(opt.wing_skew, 1, " pts")} · Total OI ${fmtNum(opt.total_oi_contracts, 0)}</div></div>
           </div>
-          <div class="tbl-wrap"><table>
+          <div class="tbl-wrap pro-only"><table>
             <thead><tr><th>Expiry</th><th class="num">DTE</th><th class="num">OI Contracts</th></tr></thead>
             <tbody>
               ${(opt.upcoming_expiries || []).map((e) => `<tr><td>${esc(e.expiry)}</td><td class="num">${fmtNum(e.dte, 1, "d")}</td><td class="num">${fmtNum(e.oi_contracts, 0)}</td></tr>`).join("")}
@@ -361,6 +443,8 @@
       <div class="grid-2">
         <div class="card">
           <h3><span>On-Chain Valuation (CoinMetrics + Algoros)</span></h3>
+          ${hintBox("hint_sopr", "SOPR >1 profit / <1 loss.")}
+          ${hintBox("hint_mvrv", "MVRV ratio vs cost basis.")}
           <div class="grid-2" style="margin-bottom:8px;">
             <div class="stat"><div class="k">MVRV & Realised (Derived)</div><div class="v">${fmtNum(oc.mvrv, 3)} (${fmtNum(oc.price_to_realised_ratio, 2)}x)</div><div class="sub">Realised ${fmtUsd(oc.realised_price_derived_usd, 2)} · CM 30D ${fmtSigned(oc.mvrv_30d_pct, 1, "%")}</div></div>
             <div class="stat"><div class="k">Algoros Single-Ledger SOPR</div><div class="v">${fmtNum(oc.sopr, 3)} / aSOPR ${fmtNum(oc.asopr, 3)}</div><div class="sub">STH ${fmtNum(oc.sth_sopr, 3)} · LTH ${fmtNum(oc.lth_sopr, 3)} (${esc(fmtTsPair(oc.sopr_ts))})</div></div>
@@ -370,6 +454,8 @@
 
         <div class="card">
           <h3><span>Capital Flows & Macro</span></h3>
+          ${hintBox("hint_etf", "ETF inflow/outflow guide.")}
+          ${hintBox("hint_macro", "Yields & DXY macro pressure.")}
           <div class="tbl-wrap"><table>
             <thead><tr><th>Series</th><th class="num">Latest</th><th class="num">Delta</th><th>Source</th></tr></thead>
             <tbody>
@@ -644,7 +730,24 @@
     refreshLiveSpot();
   }
 
+  function setUiMode(mode) {
+    STATE.uiMode = mode === "pro" ? "pro" : "simple";
+    document.body.classList.toggle("mode-simple", STATE.uiMode === "simple");
+    document.body.classList.toggle("mode-pro", STATE.uiMode === "pro");
+    document.querySelectorAll(".mode-btn[data-ui-mode]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.uiMode === STATE.uiMode);
+    });
+    try {
+      localStorage.setItem("navigator_desk_uimode", STATE.uiMode);
+    } catch (_) {}
+  }
+
   document.addEventListener("click", (e) => {
+    const mBtn = e.target.closest(".mode-btn[data-ui-mode]");
+    if (mBtn) {
+      setUiMode(mBtn.dataset.uiMode);
+      return;
+    }
     const tBtn = e.target.closest(".tab-btn[data-tab]");
     if (tBtn) {
       setTab(tBtn.dataset.tab);
@@ -699,6 +802,10 @@
   if (window.DeskI18n) {
     window.DeskI18n.setLang(window.DeskI18n.getLang());
   }
+  const initUiMode = (() => {
+    try { return localStorage.getItem("navigator_desk_uimode"); } catch (_) { return null; }
+  })() || "simple";
+  setUiMode(initUiMode);
   const initTab = new URLSearchParams(location.search).get("tab") || (() => {
     try { return localStorage.getItem("navigator_desk_tab"); } catch (_) { return null; }
   })() || "overview";

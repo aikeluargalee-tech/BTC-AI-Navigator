@@ -132,6 +132,78 @@ html, body {
   color: var(--muted);
 }
 
+.mode-switch {
+  display: inline-flex;
+  border: 1px solid var(--line-dark);
+  box-shadow: 2px 2px 0 var(--shadow);
+  background: var(--panel);
+}
+
+.mode-btn {
+  background: transparent;
+  color: var(--text);
+  border: none;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mode-btn + .mode-btn {
+  border-left: 1px solid var(--line-dark);
+}
+
+.mode-btn.active {
+  background: var(--acc);
+  color: #ffffff;
+}
+
+.plain-card {
+  background: #ffffff;
+  border: 2px solid var(--acc);
+  box-shadow: 3px 3px 0 var(--shadow);
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.plain-points {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.plain-point {
+  background: var(--panel-stripe);
+  border-left: 3px solid var(--acc);
+  padding: 8px;
+  font-size: 11px;
+}
+
+.plain-point strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--acc);
+}
+
+.hint-line {
+  background: var(--warn-bg);
+  border-left: 3px solid var(--gold);
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: #3a2b12;
+}
+
+body.mode-simple .pro-only {
+  display: none !important;
+}
+
+body.mode-pro .simple-note {
+  display: none !important;
+}
+
 .tabs {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -467,7 +539,7 @@ th {
   .tabs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .grid-4, .grid-3, .grid-2 {
+  .grid-4, .grid-3, .grid-2, .plain-points {
     grid-template-columns: 1fr;
   }
   .vp-row {
