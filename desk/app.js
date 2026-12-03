@@ -346,7 +346,7 @@
               <td class="num">${fmtUsd(h4.atr14, 2)}</td>
               <td class="num">${fmtNum(h4.adx14, 1)}</td>
               <td class="num">${fmtNum(h4.rsi14, 1)}</td>
-              <td>20-bar: ${fmtUsd(h4.range_20?.low, 0)}–${fmtUsd(h4.range_20?.high, 0)} (live ${fmtNum(h4.range_20?.live_pos_pct, 0, "%")}) · 60-bar: ${fmtUsd(h4.range_60?.low, 0)}–${fmtUsd(h4.range_60?.high, 0)}</td>
+              <td>20-bar: ${fmtUsd(h4.range_20?.low, 0)}–${fmtUsd(h4.range_20?.high, 0)} (${spot && h4.range_20?.low && spot < h4.range_20.low ? "live below low" : `live ${fmtNum(h4.range_20?.live_pos_pct, 0, "%")}`}) · 60-bar: ${fmtUsd(h4.range_60?.low, 0)}–${fmtUsd(h4.range_60?.high, 0)}</td>
             </tr>
             <tr>
               <td><b>1H UTC</b></td>
@@ -386,7 +386,7 @@
           </table></div>
           <div class="mut" style="margin-bottom:10px;">Top resting walls: Bid ${fmtUsd(book.top_bid_wall?.price, 0)}${book.top_bid_wall ? ` (${fmtNum(book.top_bid_wall.btc, 1)} BTC ${esc(book.top_bid_wall.venue)})` : ""} · Ask ${fmtUsd(book.top_ask_wall?.price, 0)}${book.top_ask_wall ? ` (${fmtNum(book.top_ask_wall.btc, 1)} BTC ${esc(book.top_ask_wall.venue)})` : ""}</div>
           <div><b>CMC Estimated Liquidations</b> <span class="badge warn">ESTIMATED</span></div>
-          <div class="sub mut" style="margin-top:4px;">24H Total ${fmtUsd(liq.total_24h_usd, 1)} (Longs ${fmtUsd(liq.longs_24h_usd, 1)} / Shorts ${fmtUsd(liq.shorts_24h_usd, 1)}) · 24H Shorts ${liq.shorts_cluster_24h != null ? `~$${fmtNum(liq.shorts_cluster_24h, 0)}` : tr("unavailable", "UNAVAILABLE")} · Longs ${liq.longs_cluster_24h != null ? `~$${fmtNum(liq.longs_cluster_24h, 0)}` : tr("unavailable", "UNAVAILABLE")} · 7D Magnet ${fmtUsd(liq.magnet_7d, 0)} (${fmtNum(liq.above_share_pct, 1, "%")} above)</div>
+          <div class="sub mut" style="margin-top:4px;">24H Total ${fmtUsd(liq.total_24h_usd, 1)} (Longs ${fmtUsd(liq.longs_24h_usd, 1)} / Shorts ${fmtUsd(liq.shorts_24h_usd, 1)}) · 24H Shorts ${liq.shorts_cluster_24h != null ? `~$${fmtNum(liq.shorts_cluster_24h, 0)}` : tr("unavailable", "UNAVAILABLE")} · Longs ${liq.longs_cluster_24h != null ? `~$${fmtNum(liq.longs_cluster_24h, 0)}` : tr("unavailable", "UNAVAILABLE")} · 7D Top Magnet ${fmtUsd(liq.magnet_7d, 0)} · Pool skew: ${fmtNum(liq.above_share_pct, 1, "%")} above spot</div>
         </div>
       </div>
 
