@@ -723,7 +723,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             f"- SOPR suite (Algoros own-node daily, single ledger, as of {ymd(sopr_ts)}): " + " · ".join(sopr_parts)
         )
         gaps_list = ["exchange_netflow"]
-        flags[2] = "SOPR suite (SOPR/aSOPR/STH/LTH) uses Algoros single-ledger daily node; exchange netflow remains a paid-only gap (null / UNAVAILABLE)"
+        flags[2] = "SOPR suite (SOPR/aSOPR/STH/LTH) uses Algoros single-ledger daily node; exchange netflow remains UNAVAILABLE — paid on-chain tier only"
     else:
         s4_lines.append("- SOPR / STH-SOPR: UNAVAILABLE — Algoros daily SOPR page unreachable or stale (>72h)")
         gaps_list = ["sopr", "sth_sopr", "exchange_netflow"]
