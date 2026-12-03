@@ -195,11 +195,29 @@
     `;
   }
 
+  function ensureVideoSlots(host, beforeId, afterId, videoSrc) {
+    if (!host.querySelector(":scope > .video-card")) {
+      host.innerHTML = `
+        <div id="${beforeId}"></div>
+        <div class="video-card">
+          <video controls playsinline preload="metadata" src="${esc(videoSrc)}"></video>
+        </div>
+        ${afterId ? `<div id="${afterId}"></div>` : ""}
+      `;
+    }
+    return {
+      before: document.getElementById(beforeId),
+      after: afterId ? document.getElementById(afterId) : null,
+    };
+  }
+
   function renderOverview() {
     const host = document.getElementById("tab-overview");
     const m = STATE.metrics;
+    const { before, after } = ensureVideoSlots(host, "ovBefore", "ovAfter", "./assets/overview-video.mp4");
     if (!m) {
-      host.innerHTML = `<div class="card">${esc(tr("loading", "Loading..."))}</div>`;
+      before.innerHTML = `<div class="card">${esc(tr("loading", "Loading..."))}</div>`;
+      after.innerHTML = "";
       return;
     }
     const sf = m.spot_flow || {};
@@ -254,12 +272,12 @@
 
     const plainHtml = renderPlainRead(m, g);
 
-    host.innerHTML = `
+    before.innerHTML = `
       ${banner(1, "hdr_1", "DECISION & SPOT TAPE", "hdr_1_sub", "Plain-English market health check first, followed by live prices and key levels.")}
       ${bottomCard(STATE.blOverview || "")}
-      <div class="video-card">
-        <video controls playsinline preload="metadata" src="./assets/overview-video.mp4"></video>
-      </div>
+    `;
+
+    after.innerHTML = `
       ${plainHtml}
 
       <div class="card">
@@ -733,7 +751,8 @@
   function renderAi() {
     const host = document.getElementById("tab-ai");
     const txt = currentPacketText();
-    host.innerHTML = `
+    const { before } = ensureVideoSlots(host, "aiBefore", null, "./assets/ai-video.mp4");
+    before.innerHTML = `
       ${banner(5, "hdr_5", "AI DEEP ANALYSIS PACKET", "hdr_5_sub", "One ready-to-paste bundle: today's live market snapshot (data.md) + Deep Assessment (v1.1).")}
 
       <div class="plain-card" style="margin-bottom:12px;">
