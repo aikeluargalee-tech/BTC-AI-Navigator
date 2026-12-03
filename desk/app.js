@@ -837,9 +837,6 @@
       }
       return;
     }
-    if (e.target.id === "btnRefresh") {
-      loadAll();
-    }
   });
 
   if (window.DeskI18n) {
@@ -855,10 +852,19 @@
   setTab(initTab);
   loadAll();
   setInterval(refreshLiveSpot, 15000);
+  let lastHourlyPollAt = 0;
   setInterval(() => {
     const nxt = document.getElementById("nextUpdateText");
     if (nxt && STATE.metrics) {
       nxt.textContent = formatNextUpdate(STATE.metrics.built_ts);
+      const nowMs = Date.now();
+      const d = new Date(nowMs);
+      const cand = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), 11, 0, 0);
+      const builtMs = (STATE.metrics.built_ts || 0) * 1000;
+      if (nowMs >= cand + 60000 && nowMs < cand + 240000 && builtMs < cand - 60000 && nowMs - lastHourlyPollAt >= 45000) {
+        lastHourlyPollAt = nowMs;
+        loadAll();
+      }
     }
   }, 1000);
 })();
