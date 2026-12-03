@@ -105,6 +105,15 @@
     return `${tr("meta_next", "Next Update in")} ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
   }
 
+  const liveSpotPrice = (m) =>
+    STATE.liveSpot?.binance ||
+    STATE.liveSpot?.coinbase ||
+    STATE.liveSpot?.okx ||
+    STATE.liveSpot?.kraken ||
+    m?.spot_flow?.live_spot_ref ||
+    m?.structure?.h1?.close ||
+    null;
+
   function renderMetaStrip() {
     const el = document.getElementById("metaStrip");
     if (!el) return;
@@ -114,7 +123,7 @@
     }
     const m = STATE.metrics;
     if (!m) return;
-    const spotRef = STATE.liveSpot?.binance || m.spot_flow?.live_spot_ref;
+    const spotRef = liveSpotPrice(m);
     const parts = String(m.built || "").split(" / ");
     const utcStr = parts[0] || m.built || "unstamped";
     const sgtStr = parts[1] || "";
@@ -250,7 +259,7 @@
     if (g) {
       const verdictCls = g.verdict === "WAIT" ? "warn" : "up";
       const gCls = g.layer_g?.status === "CLEAR" ? "up" : "dn";
-      const spot = sf.live_spot_ref || g.live_price;
+      const spot = liveSpotPrice(m) || g.live_price;
       const anchorDist = (px) => (spot && px ? fmtSigned(((px / spot) - 1) * 100, 2, "%") : "");
       gateHtml = `
         <div class="actions" style="margin-bottom:8px;">
@@ -372,7 +381,7 @@
     const d1 = st.d1 || {};
     const h4 = st.h4 || {};
     const h1 = st.h1 || {};
-    const spot = m.spot_flow?.live_spot_ref || h1.close;
+    const spot = liveSpotPrice(m);
     const vp = STATE.vpWindow === "7d" ? st.volume_profile_7d : st.volume_profile;
     const book = m.spot_flow?.l2_order_book || {};
     const liq = m.derivs?.liquidations_estimated_cmc || {};
@@ -571,7 +580,7 @@
     const der = m.derivs || {};
     const fl = m.flows || {};
     const cal = m.macro?.usd_calendar || {};
-    const spot = sf.live_spot_ref || st.d1?.close || 0;
+    const spot = liveSpotPrice(m) || st.d1?.close || 0;
 
     const lights = [];
     const h4Adx = st.h4?.adx14;
@@ -849,6 +858,8 @@
       STATE.liveSpot = out;
       renderMetaStrip();
       renderOverview();
+      renderStructure();
+      renderTraps();
     }
   }
 
