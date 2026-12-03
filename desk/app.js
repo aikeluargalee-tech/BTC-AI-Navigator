@@ -64,6 +64,9 @@
 
   const hintBox = (key, fb) => `<div class="hint-line">${esc(tr(key, fb))}</div>`;
 
+  const bottomCard = (sentence) =>
+    `<div class="bottom-card"><b>${esc(tr("bl_lbl", "Bottom Line:"))}</b>${esc(sentence)}</div>`;
+
   const tpl = (key, fb, vars) => {
     let s = tr(key, fb);
     for (const [k, v] of Object.entries(vars || {})) {
@@ -142,6 +145,13 @@
     const fairPx = vp.poc;
     const floorPx = g?.anchors?.support?.price || vp.val;
     const cutPx = g?.anchors?.invalidation?.price;
+
+    const blKey = postureCls === "dn" ? "bl_1_wait" : postureCls === "up" ? "bl_1_up" : "bl_1_mixed";
+    STATE.blOverview = tpl(blKey, "", {
+      floor: fmtUsd(floorPx, 0),
+      ceil: fmtUsd(ceilPx, 0),
+      etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
+    });
 
     return `
       <div class="plain-card">
@@ -253,6 +263,7 @@
         </div>
       </div>
       <div class="simple-note mut" style="margin-bottom:8px;">${esc(tr("pro_note", "Switch to Pro Terminal above to inspect full quant tables."))}</div>
+      ${bottomCard(STATE.blOverview || "")}
       ${(m.sections || []).some((s) => s.status !== "OK")
         ? `<div class="card">
             <h3><span>Degraded Feeds</span></h3>
@@ -390,6 +401,17 @@
         ${hintBox("hint_vp", "POC attracts price; VAH/VAL bound the 70% value area.")}
         ${renderHistogram(vp, spot)}
       </div>
+      ${(() => {
+        const vp30 = st.volume_profile || {};
+        if (!vp30.val || !vp30.vah || !spot) return "";
+        const blKey = spot < vp30.val ? "bl_2_below" : spot > vp30.vah ? "bl_2_above" : "bl_2_in";
+        return bottomCard(tpl(blKey, "", {
+          spot: fmtUsd(spot, 0),
+          val: fmtUsd(vp30.val, 0),
+          vah: fmtUsd(vp30.vah, 0),
+          poc: fmtUsd(vp30.poc, 0),
+        }));
+      })()}
     `;
   }
 
@@ -466,6 +488,19 @@
           </table></div>
         </div>
       </div>
+      ${(() => {
+        const etf5 = fl.us_spot_etf_netflow_usd?.["5d"];
+        const sopr = oc.sopr;
+        const scvd7 = sf.spot_cvd_btc?.["7d"];
+        const longpct = der.okx_top_trader?.long_pct;
+        const blKey = etf5 != null && etf5 < 0 ? (sopr != null && sopr < 1 ? "bl_3_out_loss" : "bl_3_out_gain") : "bl_3_in";
+        return bottomCard(tpl(blKey, "", {
+          etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
+          scvd7: scvd7 != null ? fmtSigned(scvd7, 0, " BTC") : "N/A",
+          sopr: sopr != null ? fmtNum(sopr, 3) : "N/A",
+          longpct: longpct != null ? `${Number(longpct).toFixed(0)}%` : "N/A",
+        }));
+      })()}
     `;
   }
 
