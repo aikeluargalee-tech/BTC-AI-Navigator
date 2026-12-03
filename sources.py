@@ -545,8 +545,11 @@ def cmc_derivs_and_etf(con):
             v = p.get("btcValue") if p.get("btcValue") is not None else p.get("value")
             if v is None or not p.get("timestamp"):
                 continue
+            fv = float(v)
+            if abs(fv) <= 1e-6:  # skip US market-holiday $0 placeholders so windows count trading days only
+                continue
             ts_s = _ms(p["timestamp"]) if int(p["timestamp"]) > 1e11 else int(p["timestamp"])
-            etf_rows.append((ts_s, float(v)))
+            etf_rows.append((ts_s, fv))
         etf_rows.sort()
         if etf_rows:
             put_etf_flows(con, "cmc", etf_rows)
@@ -634,28 +637,31 @@ def coinmetrics(con, days=400):
 
 
 ALGOROS_SOPR_URLS = {
-    "sopr": ("AlgorosSOPR", "https://algoros.ai/metrics/sopr"),
-    "asopr": ("AlgorosASOPR", "https://algoros.ai/metrics/asopr"),
-    "sth_sopr": ("AlgorosSTHSOPR", "https://algoros.ai/metrics/sth-sopr"),
-    "lth_sopr": ("AlgorosLTHSOPR", "https://algoros.ai/metrics/lth-sopr"),
+    "sopr": ("AlgorosSOPR", "https://algoros.ai/metrics/sopr", 0.1, 10.0),
+    "asopr": ("AlgorosASOPR", "https://algoros.ai/metrics/asopr", 0.1, 10.0),
+    "sth_sopr": ("AlgorosSTHSOPR", "https://algoros.ai/metrics/sth-sopr", 0.1, 10.0),
+    "lth_sopr": ("AlgorosLTHSOPR", "https://algoros.ai/metrics/lth-sopr", 0.1, 10.0),
+    "sth_realized_price": ("AlgorosSTHRealizedPrice", "https://algoros.ai/metrics/sth-realized-price", 1000.0, 1000000.0),
+    "mvrv_z_score": ("AlgorosMVRVZ", "https://algoros.ai/metrics/mvrv-z-score", -5.0, 20.0),
 }
 
 
-def _parse_algoros_page(html, now_s=None):
-    """Parse (value, utc_ts) from an Algoros SSR SOPR page, returning (None, None) if invalid."""
+def _parse_algoros_page(html, now_s=None, min_val=0.1, max_val=10.0):
+    """Parse (value, utc_ts) from an Algoros SSR metric page, returning (None, None) if invalid."""
     if not html:
         return None, None
     now_s = int(now_s if now_s is not None else time.time())
     m_val = re.search(
-        r'<span class="label"[^>]*>Today</span>\s*<span class="mono value"[^>]*>([0-9]+(?:\.[0-9]+)?)</span>',
+        r'<span class="label"[^>]*>Today</span>\s*<span class="mono value"[^>]*>([^<]+)</span>',
         html,
     )
     m_ts = re.search(r"As of (\d{2}/\d{2}/\d{4}),\s*(\d{2}:\d{2})\s*UTC", html)
     if not (m_val and m_ts):
         return None, None
     try:
-        val = float(m_val.group(1))
-        if not (0.1 <= val <= 10.0):
+        raw = m_val.group(1).strip().replace("$", "").replace(",", "").replace("\u2212", "-")
+        val = float(raw)
+        if not (min_val <= val <= max_val):
             return None, None
         dt = datetime.strptime(f"{m_ts.group(1)} {m_ts.group(2)}", "%m/%d/%Y %H:%M").replace(tzinfo=timezone.utc)
         ts = int(dt.timestamp())
@@ -667,13 +673,13 @@ def _parse_algoros_page(html, now_s=None):
 
 
 def algoros_sopr(con):
-    """Algoros own-node daily single-ledger SOPR suite (free SSR pages; graceful None on layout change/block)."""
+    """Algoros own-node daily single-ledger on-chain suite (SOPR, STH cost basis, MVRV-Z; graceful None on layout change/block)."""
     from store import put_onchain
     now_s = int(time.time())
     extra = {}
     notes = []
     stamp = 0
-    for field_name, (db_metric, url) in ALGOROS_SOPR_URLS.items():
+    for field_name, (db_metric, url, min_v, max_v) in ALGOROS_SOPR_URLS.items():
         try:
             req = urllib.request.Request(
                 url,
@@ -681,7 +687,7 @@ def algoros_sopr(con):
             )
             with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
                 html = r.read().decode("utf-8", "replace")
-            val, ts = _parse_algoros_page(html, now_s=now_s)
+            val, ts = _parse_algoros_page(html, now_s=now_s, min_val=min_v, max_val=max_v)
             if val is not None and ts is not None:
                 day_ts = (ts // 86400) * 86400
                 put_onchain(con, db_metric, [(day_ts, val)])
@@ -896,3 +902,36 @@ def usd_calendar(con):
         note="; ".join(errors),
         extra=payload,
     )
+
+
+def fear_greed(con):
+    """Alternative.me daily Crypto Fear & Greed Index (0-100, free keyless JSON)."""
+    from store import put_macro
+    try:
+        now_s = int(time.time())
+        d = _get("https://api.alternative.me/fng/?limit=7&format=json", timeout=15)
+        items = d.get("data") or []
+        rows = []
+        latest_cls = None
+        for idx, it in enumerate(items):
+            val = int(it["value"])
+            ts = int(it["timestamp"])
+            if not (0 <= val <= 100) or ts > now_s + 300:
+                continue
+            rows.append((ts, float(val)))
+            if idx == 0:
+                latest_cls = (it.get("value_classification") or "").strip() or None
+        if not rows:
+            return CollectResult("fear-greed", False, note="empty")
+        rows.sort()
+        put_macro(con, "FNG", rows)
+        latest_ts, latest_val = rows[-1]
+        return CollectResult(
+            "fear-greed",
+            True,
+            int(latest_ts),
+            len(rows),
+            extra={"value": int(latest_val), "classification": latest_cls, "ts": int(latest_ts)},
+        )
+    except Exception as e:
+        return CollectResult("fear-greed", False, note=f"{type(e).__name__}: {e}")

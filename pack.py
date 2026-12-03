@@ -762,19 +762,24 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         i30 = C.pct_change(cm_iss, 30)
         s4_lines.append(f"- Issuance to miners (USD): {fmt_usd(cm_iss[-1][1], 1)}" + (f" · 30d {fmt_signed(i30, 1, '%')}" if i30 is not None else ""))
 
-    # Algoros single-ledger daily SOPR suite (live extras first, DB fallback for --rebuild)
+    # Algoros own-node single-ledger daily suite (SOPR + STH cost basis + MVRV-Z; live extras first, DB fallback for --rebuild)
     alg_ex = extras.get("algoros-sopr") or {}
-    alg_db_keys = (
+    alg_sopr_keys = (
         ("sopr", "SOPR", "AlgorosSOPR"),
         ("asopr", "aSOPR", "AlgorosASOPR"),
         ("sth_sopr", "STH-SOPR", "AlgorosSTHSOPR"),
         ("lth_sopr", "LTH-SOPR", "AlgorosLTHSOPR"),
     )
-    alg_vals = {k: alg_ex.get(k) for k, _, _ in alg_db_keys}
+    alg_other_keys = (
+        ("sth_realized_price", "AlgorosSTHRealizedPrice"),
+        ("mvrv_z_score", "AlgorosMVRVZ"),
+    )
+    all_alg_keys = [(k, dbm) for k, _, dbm in alg_sopr_keys] + list(alg_other_keys)
+    alg_vals = {k: alg_ex.get(k) for k, _ in all_alg_keys}
     sopr_ts = alg_ex.get("as_of_ts") or alg_ex.get("ts")
-    if alg_vals.get("sopr") is None or not sopr_ts:
+    if any(alg_vals.get(k) is None for k, _ in all_alg_keys) or not sopr_ts:
         db_sopr_ts = 0
-        for k, _, dbm in alg_db_keys:
+        for k, dbm in all_alg_keys:
             rows = S.series(con, "onchain", "metric", dbm, "value", limit=1)
             if rows:
                 if alg_vals.get(k) is None:
@@ -783,14 +788,10 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         if not sopr_ts:
             sopr_ts = db_sopr_ts
 
-    sopr_fresh = (
-        alg_vals.get("sopr") is not None
-        and bool(sopr_ts)
-        and int(sopr_ts) <= now_ts + 300
-        and (now_ts - int(sopr_ts)) <= 72 * 3600
-    )
+    alg_fresh = bool(sopr_ts) and int(sopr_ts) <= now_ts + 300 and (now_ts - int(sopr_ts)) <= 72 * 3600
+    sopr_fresh = alg_fresh and alg_vals.get("sopr") is not None
     if sopr_fresh:
-        sopr_parts = [f"{lbl} {alg_vals[k]:.3f}" for k, lbl, _ in alg_db_keys if alg_vals.get(k) is not None]
+        sopr_parts = [f"{lbl} {alg_vals[k]:.3f}" for k, lbl, _ in alg_sopr_keys if alg_vals.get(k) is not None]
         s4_lines.append(
             f"- SOPR suite (Algoros own-node daily, single ledger, as of {ymd(sopr_ts)}): " + " · ".join(sopr_parts)
         )
@@ -799,8 +800,20 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     else:
         s4_lines.append("- SOPR / STH-SOPR: UNAVAILABLE — Algoros daily SOPR page unreachable or stale (>72h)")
         gaps_list = ["sopr", "sth_sopr", "exchange_netflow"]
-        alg_vals = {k: None for k, _, _ in alg_db_keys}
-        sopr_ts = None
+
+    sth_rp = alg_vals.get("sth_realized_price") if alg_fresh else None
+    mvrv_z = alg_vals.get("mvrv_z_score") if alg_fresh else None
+    if sth_rp is not None:
+        dist_s = f" (live spot {fmt_signed((live_spot_ref / sth_rp - 1.0) * 100.0, 1, '%')} vs basis)" if live_spot_ref and sth_rp > 0 else ""
+        s4_lines.append(f"- STH Cost Basis / Realized Price (Algoros own-node daily, as of {ymd(sopr_ts)}): ${sth_rp:,.0f}{dist_s}")
+    if mvrv_z is not None:
+        s4_lines.append(f"- MVRV Z-Score (Algoros own-node daily, as of {ymd(sopr_ts)}): {mvrv_z:.2f}")
+
+    if not sopr_fresh:
+        for k, _, _ in alg_sopr_keys:
+            alg_vals[k] = None
+        if not alg_fresh:
+            sopr_ts = None
 
     s4_lines.append("- Exchange netflow: UNAVAILABLE — paid on-chain tier only (not estimated from price)")
     if cm_mvrv:
@@ -816,8 +829,10 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "price_30d_pct": _num(p30, 2),
         "mvrv": _num(cm_mvrv[-1][1], 4) if cm_mvrv else None,
         "mvrv_30d_pct": _num(m30, 2),
+        "mvrv_z_score": _num(mvrv_z, 2),
         "realised_price_derived_usd": _num(rp, 2),
         "price_to_realised_ratio": _num(rp_mult, 4),
+        "sth_realized_price_usd": _num(sth_rp, 2),
         "active_addresses": _num(cm_adr[-1][1], 0) if cm_adr else None,
         "active_addresses_30d_pct": _num(a30, 2),
         "miner_issuance_usd": _num(cm_iss[-1][1], 2) if cm_iss else None,
@@ -827,17 +842,18 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "sth_sopr": _num(alg_vals.get("sth_sopr"), 4),
         "lth_sopr": _num(alg_vals.get("lth_sopr"), 4),
         "sopr_source": "algoros" if sopr_fresh else None,
-        "sopr_ts": int(sopr_ts) if sopr_fresh and sopr_ts else None,
+        "sopr_ts": int(sopr_ts) if alg_fresh and sopr_ts else None,
         "exchange_netflow": None,
     }
 
     # ------------------------------------------------------------ 5. CAPITAL FLOWS
     s5_lines = []
-    etf_rows = S.series(con, "etf_flows", "source", "cmc", "netflow_usd")
+    etf_rows = [r for r in S.series(con, "etf_flows", "source", "cmc", "netflow_usd") if abs(r[1]) > 1e-6]
     st_rows = S.series(con, "stablecoin", "asset", "peggedUSD", "supply_usd")
     s5_stamp = max((etf_rows[-1][0] if etf_rows else 0), (st_rows[-1][0] if st_rows else 0))
 
     e1 = e5 = e20 = None
+    w20_start = w20_end = None
     if etf_rows:
         e1 = etf_rows[-1][1]
         e5 = sum(v for _, v in etf_rows[-5:]) if len(etf_rows) >= 5 else None
@@ -846,8 +862,12 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         if e5 is not None:
             e_parts.append(f"5D {fmt_signed_usd(e5, 1)}")
         if e20 is not None:
-            e_parts.append(f"20D {fmt_signed_usd(e20, 1)}")
-        s5_lines.append("- US Spot BTC ETF Netflow (MEASURED CMC daily settled): " + " · ".join(e_parts))
+            w20_start = ymd(etf_rows[-20][0])
+            w20_end = ymd(etf_rows[-1][0])
+            e_parts.append(f"20D {fmt_signed_usd(e20, 1)} (20 trading days: {w20_start} to {w20_end}, $0 holiday rows excluded)")
+        else:
+            e_parts.append(f"20D INSUFFICIENT HISTORY — {len(etf_rows)} trading days in store, need 20")
+        s5_lines.append("- US Spot BTC ETF Netflow (MEASURED CMC daily settled, excludes MSBT): " + " · ".join(e_parts))
     else:
         s5_lines.append("- US Spot BTC ETF Netflow: UNAVAILABLE — CMC ETF endpoint did not return rows")
 
@@ -877,9 +897,14 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "ts": int(s5_stamp) if s5_stamp else None,
         "us_spot_etf_netflow_usd": {
             "ts": int(etf_rows[-1][0]) if etf_rows else None,
+            "source": "cmc",
+            "excludes": ["MSBT"],
             "1d": _num(e1, 2),
             "5d": _num(e5, 2),
             "20d": _num(e20, 2),
+            "trading_days_20d": 20 if e20 is not None else None,
+            "window_20d_start": w20_start,
+            "window_20d_end": w20_end,
         },
         "stablecoin_pegged_usd": {
             "ts": int(st_rows[-1][0]) if st_rows else None,
@@ -938,6 +963,24 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     m_usd_cal, cal_line = _load_usd_calendar(con, extras, now_ts)
     s6_lines.append(cal_line)
 
+    # Crypto Fear & Greed Index (Alternative.me daily, live extra first, DB fallback for --rebuild)
+    fg_ex = extras.get("fear-greed") or {}
+    fg_val = fg_ex.get("value")
+    fg_cls = fg_ex.get("classification")
+    fg_ts = fg_ex.get("ts")
+    if fg_val is None or not fg_ts:
+        fng_rows = S.series(con, "macro", "series_id", "FNG", "value", limit=1)
+        if fng_rows:
+            fg_ts, fg_val = int(fng_rows[-1][0]), int(round(fng_rows[-1][1]))
+    m_fear_greed = None
+    if fg_val is not None and fg_ts and int(fg_ts) <= now_ts + 300 and (now_ts - int(fg_ts)) <= 72 * 3600:
+        macro_stamps.append(int(fg_ts))
+        cls_s = f" ({fg_cls})" if fg_cls else ""
+        s6_lines.append(f"- Crypto Fear & Greed Index (Alternative.me daily, as of {ymd(fg_ts)}): {int(fg_val)}/100{cls_s}")
+        m_fear_greed = {"ts": int(fg_ts), "value": int(fg_val), "classification": fg_cls, "source": "alternative.me"}
+    else:
+        s6_lines.append("- Crypto Fear & Greed Index: UNAVAILABLE — Alternative.me feed missing or stale (>72h)")
+
     s6_stamp = max(macro_stamps) if macro_stamps else 0
     st6, ah6 = _section_status("macro", s6_stamp, bool(macro_stamps), now_ts)
     sections_meta.append({"id": "macro", "title": "6 MACRO · Yahoo + FRED", "stamp": s6_stamp, "age_h": ah6, "status": st6})
@@ -952,6 +995,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "spx": m_spx,
         "btc_spx_corr": m_corr,
         "usd_calendar": m_usd_cal,
+        "fear_greed": m_fear_greed,
     }
 
     # ------------------------------------------------------------ 7. COMPARABILITY

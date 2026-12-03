@@ -186,6 +186,8 @@ def test_standard_data_feed_exports():
         assert domain in metrics and isinstance(metrics[domain], dict), f"Missing domain in metrics.json: {domain}"
 
     assert metrics["onchain"]["exchange_netflow"] is None, "onchain.exchange_netflow must remain null (UNAVAILABLE)"
+    assert "sth_realized_price_usd" in metrics["onchain"], "Missing sth_realized_price_usd key in onchain"
+    assert "mvrv_z_score" in metrics["onchain"], "Missing mvrv_z_score key in onchain"
     sopr = metrics["onchain"].get("sopr")
     gaps = metrics.get("gaps") or []
     if sopr is None:
@@ -195,9 +197,21 @@ def test_standard_data_feed_exports():
         assert metrics["onchain"].get("sopr_source") == "algoros", "Expected sopr_source='algoros'"
         assert "sopr" not in gaps, "When onchain.sopr is populated, 'sopr' should not remain in gaps"
 
+    etf = metrics["flows"].get("us_spot_etf_netflow_usd") or {}
+    assert etf.get("source") == "cmc", f"Expected ETF source='cmc', got {etf.get('source')}"
+    assert etf.get("excludes") == ["MSBT"], f"Expected ETF excludes=['MSBT'], got {etf.get('excludes')}"
+    if etf.get("20d") is not None:
+        assert etf.get("trading_days_20d") == 20, "Expected trading_days_20d == 20"
+        assert etf.get("window_20d_start") and etf.get("window_20d_end"), "Expected explicit 20D start/end dates"
+
+    assert "fear_greed" in metrics["macro"], "Missing fear_greed key in macro"
+    fg = metrics["macro"]["fear_greed"]
+    if fg is not None:
+        assert isinstance(fg.get("value"), int) and 0 <= fg["value"] <= 100, f"Invalid fear_greed value: {fg}"
+
 
 def test_algoros_sopr_parser():
-    """Algoros SSR parser must validate range + non-future UTC timestamp and reject malformed HTML."""
+    """Algoros SSR parser must validate ranges (SOPR, currency STH price, Unicode-minus Z) + non-future UTC timestamp."""
     import sources as _sources
 
     now_s = 1796260000  # 2026-12-03T01:06:40Z
@@ -208,6 +222,14 @@ def test_algoros_sopr_parser():
     )
     val, ts = _sources._parse_algoros_page(good_html, now_s=now_s)
     assert val == 0.986 and ts is not None and ts <= now_s, f"Failed valid Algoros parse: {(val, ts)}"
+
+    sth_html = good_html.replace("0.986", "$71,147")
+    val_sth, _ = _sources._parse_algoros_page(sth_html, now_s=now_s, min_val=1000.0, max_val=1000000.0)
+    assert val_sth == 71147.0, f"Failed Algoros currency parse: {val_sth}"
+
+    mvrvz_html = good_html.replace("0.986", "\u22120.42")
+    val_z, _ = _sources._parse_algoros_page(mvrvz_html, now_s=now_s, min_val=-5.0, max_val=20.0)
+    assert val_z == -0.42, f"Failed Algoros Unicode-minus parse: {val_z}"
 
     bad_range = good_html.replace("0.986", "42.0")
     assert _sources._parse_algoros_page(bad_range, now_s=now_s) == (None, None), "Out-of-range SOPR accepted"
