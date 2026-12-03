@@ -356,7 +356,12 @@
   function renderStructure() {
     const host = document.getElementById("tab-structure");
     const m = STATE.metrics;
-    if (!m) return;
+    const { before, after } = ensureVideoSlots(host, "stBefore", "stAfter", "./assets/structure-video.mp4");
+    if (!m) {
+      before.innerHTML = "";
+      after.innerHTML = "";
+      return;
+    }
     const st = m.structure || {};
     const d1 = st.d1 || {};
     const h4 = st.h4 || {};
@@ -378,10 +383,12 @@
       }));
     })();
 
-    host.innerHTML = `
+    before.innerHTML = `
       ${banner(2, "hdr_2", "STRUCTURE, VWAP & LIQUIDITY", "hdr_2_sub", "Closed UTC bars (1D/4H/1H), 30D & 7D Volume Profiles, L2 resting depth & modeled liquidations.")}
       ${bl2}
+    `;
 
+    after.innerHTML = `
       <div class="card">
         <h3><span>${esc(tr("mtf_title", "Multi-Timeframe Indicators"))} (${esc(tr("primary_lbl", "Primary:"))} ${esc(st.venue || "—")} ${esc(st.symbol || "")})</span></h3>
         ${hintBox("hint_adx", "Trend strength & oversold/overbought guide.")}
