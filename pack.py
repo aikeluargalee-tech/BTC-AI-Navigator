@@ -689,7 +689,47 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     if cm_iss:
         i30 = C.pct_change(cm_iss, 30)
         s4_lines.append(f"- Issuance to miners (USD): {fmt_usd(cm_iss[-1][1], 1)}" + (f" · 30d {fmt_signed(i30, 1, '%')}" if i30 is not None else ""))
-    s4_lines.append("- SOPR / STH-SOPR: UNAVAILABLE — CoinMetrics community tier rejects SOPR and free BGeometrics lags 7+ days (not used as live data)")
+
+    # Algoros single-ledger daily SOPR suite (live extras first, DB fallback for --rebuild)
+    alg_ex = extras.get("algoros-sopr") or {}
+    alg_db_keys = (
+        ("sopr", "SOPR", "AlgorosSOPR"),
+        ("asopr", "aSOPR", "AlgorosASOPR"),
+        ("sth_sopr", "STH-SOPR", "AlgorosSTHSOPR"),
+        ("lth_sopr", "LTH-SOPR", "AlgorosLTHSOPR"),
+    )
+    alg_vals = {k: alg_ex.get(k) for k, _, _ in alg_db_keys}
+    sopr_ts = alg_ex.get("as_of_ts") or alg_ex.get("ts")
+    if alg_vals.get("sopr") is None or not sopr_ts:
+        db_sopr_ts = 0
+        for k, _, dbm in alg_db_keys:
+            rows = S.series(con, "onchain", "metric", dbm, "value", limit=1)
+            if rows:
+                if alg_vals.get(k) is None:
+                    alg_vals[k] = rows[-1][1]
+                db_sopr_ts = max(db_sopr_ts, rows[-1][0])
+        if not sopr_ts:
+            sopr_ts = db_sopr_ts
+
+    sopr_fresh = (
+        alg_vals.get("sopr") is not None
+        and bool(sopr_ts)
+        and int(sopr_ts) <= now_ts + 300
+        and (now_ts - int(sopr_ts)) <= 72 * 3600
+    )
+    if sopr_fresh:
+        sopr_parts = [f"{lbl} {alg_vals[k]:.3f}" for k, lbl, _ in alg_db_keys if alg_vals.get(k) is not None]
+        s4_lines.append(
+            f"- SOPR suite (Algoros own-node daily, single ledger, as of {ymd(sopr_ts)}): " + " · ".join(sopr_parts)
+        )
+        gaps_list = ["exchange_netflow"]
+        flags[2] = "SOPR suite (SOPR/aSOPR/STH/LTH) uses Algoros single-ledger daily node; exchange netflow remains a paid-only gap (null / UNAVAILABLE)"
+    else:
+        s4_lines.append("- SOPR / STH-SOPR: UNAVAILABLE — Algoros daily SOPR page unreachable or stale (>72h)")
+        gaps_list = ["sopr", "sth_sopr", "exchange_netflow"]
+        alg_vals = {k: None for k, _, _ in alg_db_keys}
+        sopr_ts = None
+
     s4_lines.append("- Exchange netflow: UNAVAILABLE — paid on-chain tier only (not estimated from price)")
     if cm_mvrv:
         s4_lines.append(f"- History in store: {len(cm_mvrv)} daily rows (CoinMetrics settles ~T-1 day)")
@@ -710,7 +750,12 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "active_addresses_30d_pct": _num(a30, 2),
         "miner_issuance_usd": _num(cm_iss[-1][1], 2) if cm_iss else None,
         "miner_issuance_30d_pct": _num(i30, 2),
-        "sopr": None,
+        "sopr": _num(alg_vals.get("sopr"), 4),
+        "asopr": _num(alg_vals.get("asopr"), 4),
+        "sth_sopr": _num(alg_vals.get("sth_sopr"), 4),
+        "lth_sopr": _num(alg_vals.get("lth_sopr"), 4),
+        "sopr_source": "algoros" if sopr_fresh else None,
+        "sopr_ts": int(sopr_ts) if sopr_fresh and sopr_ts else None,
         "exchange_netflow": None,
     }
 
@@ -943,7 +988,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "complete": all_ok,
         "sections": sections_meta,
         "flags": flags,
-        "gaps": ["sopr", "sth_sopr", "exchange_netflow"],
+        "gaps": gaps_list,
         "structure": m_structure,
         "spot_flow": m_spot_flow,
         "derivs": m_derivs,

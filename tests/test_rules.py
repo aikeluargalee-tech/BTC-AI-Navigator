@@ -185,8 +185,37 @@ def test_standard_data_feed_exports():
     for domain in ("structure", "spot_flow", "derivs", "onchain", "flows", "macro"):
         assert domain in metrics and isinstance(metrics[domain], dict), f"Missing domain in metrics.json: {domain}"
 
-    assert metrics["onchain"]["sopr"] is None, "onchain.sopr must remain null (UNAVAILABLE)"
     assert metrics["onchain"]["exchange_netflow"] is None, "onchain.exchange_netflow must remain null (UNAVAILABLE)"
+    sopr = metrics["onchain"].get("sopr")
+    gaps = metrics.get("gaps") or []
+    if sopr is None:
+        assert "sopr" in gaps, "When onchain.sopr is null, 'sopr' must be declared in gaps"
+    else:
+        assert isinstance(sopr, (int, float)) and 0.1 <= sopr <= 10.0, f"Invalid onchain.sopr: {sopr}"
+        assert metrics["onchain"].get("sopr_source") == "algoros", "Expected sopr_source='algoros'"
+        assert "sopr" not in gaps, "When onchain.sopr is populated, 'sopr' should not remain in gaps"
+
+
+def test_algoros_sopr_parser():
+    """Algoros SSR parser must validate range + non-future UTC timestamp and reject malformed HTML."""
+    import sources as _sources
+
+    now_s = 1796260000  # 2026-12-03T01:06:40Z
+    good_html = (
+        '<div data-astro-cid-1><span class="label">Today</span>'
+        '<span class="mono value">0.986</span></div>'
+        '<span>As of 12/03/2026, 00:45 UTC</span>'
+    )
+    val, ts = _sources._parse_algoros_page(good_html, now_s=now_s)
+    assert val == 0.986 and ts is not None and ts <= now_s, f"Failed valid Algoros parse: {(val, ts)}"
+
+    bad_range = good_html.replace("0.986", "42.0")
+    assert _sources._parse_algoros_page(bad_range, now_s=now_s) == (None, None), "Out-of-range SOPR accepted"
+
+    future_ts = good_html.replace("12/03/2026", "12/09/2026")
+    assert _sources._parse_algoros_page(future_ts, now_s=now_s) == (None, None), "Future Algoros timestamp accepted"
+
+    assert _sources._parse_algoros_page("<html>broken</html>", now_s=now_s) == (None, None), "Broken HTML accepted"
 
 
 if __name__ == "__main__":

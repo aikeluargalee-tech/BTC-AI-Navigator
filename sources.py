@@ -6,10 +6,12 @@ Closed UTC bars only for all klines; no forming candles enter indicators.
 import calendar
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 UA = {"User-Agent": "Mozilla/5.0 (BTC-AI-Navigator/1.0)"}
 TIMEOUT = 25
@@ -629,6 +631,70 @@ def coinmetrics(con, days=400):
         return CollectResult("coinmetrics", bool(counts), stamp, sum(counts.values()), extra={"counts": counts})
     except Exception as e:
         return CollectResult("coinmetrics", False, note=f"{type(e).__name__}: {e}")
+
+
+ALGOROS_SOPR_URLS = {
+    "sopr": ("AlgorosSOPR", "https://algoros.ai/metrics/sopr"),
+    "asopr": ("AlgorosASOPR", "https://algoros.ai/metrics/asopr"),
+    "sth_sopr": ("AlgorosSTHSOPR", "https://algoros.ai/metrics/sth-sopr"),
+    "lth_sopr": ("AlgorosLTHSOPR", "https://algoros.ai/metrics/lth-sopr"),
+}
+
+
+def _parse_algoros_page(html, now_s=None):
+    """Parse (value, utc_ts) from an Algoros SSR SOPR page, returning (None, None) if invalid."""
+    if not html:
+        return None, None
+    now_s = int(now_s if now_s is not None else time.time())
+    m_val = re.search(
+        r'<span class="label"[^>]*>Today</span>\s*<span class="mono value"[^>]*>([0-9]+(?:\.[0-9]+)?)</span>',
+        html,
+    )
+    m_ts = re.search(r"As of (\d{2}/\d{2}/\d{4}),\s*(\d{2}:\d{2})\s*UTC", html)
+    if not (m_val and m_ts):
+        return None, None
+    try:
+        val = float(m_val.group(1))
+        if not (0.1 <= val <= 10.0):
+            return None, None
+        dt = datetime.strptime(f"{m_ts.group(1)} {m_ts.group(2)}", "%m/%d/%Y %H:%M").replace(tzinfo=timezone.utc)
+        ts = int(dt.timestamp())
+        if ts > now_s + 300:
+            return None, None
+        return val, ts
+    except (ValueError, OverflowError):
+        return None, None
+
+
+def algoros_sopr(con):
+    """Algoros own-node daily single-ledger SOPR suite (free SSR pages; graceful None on layout change/block)."""
+    from store import put_onchain
+    now_s = int(time.time())
+    extra = {}
+    notes = []
+    stamp = 0
+    for field_name, (db_metric, url) in ALGOROS_SOPR_URLS.items():
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; BTC-AI-Navigator/1.1)"},
+            )
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                html = r.read().decode("utf-8", "replace")
+            val, ts = _parse_algoros_page(html, now_s=now_s)
+            if val is not None and ts is not None:
+                day_ts = (ts // 86400) * 86400
+                put_onchain(con, db_metric, [(day_ts, val)])
+                extra[field_name] = val
+                stamp = max(stamp, ts)
+            else:
+                notes.append(f"{field_name}: parse")
+        except Exception as e:
+            notes.append(f"{field_name}: {type(e).__name__}")
+    if stamp:
+        extra["as_of_ts"] = stamp
+    found = sum(1 for k in ALGOROS_SOPR_URLS if k in extra)
+    return CollectResult("algoros-sopr", found > 0, stamp, found, note="; ".join(notes), extra=extra)
 
 
 # ---------------------------------------------------------------- 5. STABLECOINS (DefiLlama full history)

@@ -48,6 +48,7 @@ def collect_all(con):
         ("deribit-derivs", sources.deribit_derivs),
         ("cmc", sources.cmc_derivs_and_etf),
         ("coinmetrics", sources.coinmetrics),
+        ("algoros-sopr", sources.algoros_sopr),
         ("defillama", sources.defillama_stablecoins),
         ("yahoo-macro", sources.yahoo_macro),
         ("fred", sources.fred_macro),
@@ -64,7 +65,7 @@ def collect_all(con):
             print(f"  [{tag}] {name:16s} rows={res.rows:<4d}{note}", file=sys.stderr)
 
     extras = {}
-    for k in ("live-spot", "order-books", "okx-derivs", "deribit-derivs", "cmc", "yahoo-macro"):
+    for k in ("live-spot", "order-books", "okx-derivs", "deribit-derivs", "cmc", "algoros-sopr", "yahoo-macro"):
         r = results.get(k)
         if r and r.ok:
             ex = dict(r.extra)
