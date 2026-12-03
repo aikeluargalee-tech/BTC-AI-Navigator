@@ -85,6 +85,21 @@
     `;
   }
 
+  function formatNextUpdate(builtTsSec) {
+    const nowMs = Date.now();
+    const d = new Date(nowMs);
+    const cand = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), 11, 0, 0);
+    const builtMs = (builtTsSec || 0) * 1000;
+    if (nowMs >= cand && nowMs < cand + 180000 && builtMs < cand - 60000) {
+      return tr("meta_due", "Updating (~1–3m)...");
+    }
+    const target = nowMs < cand ? cand : cand + 3600000;
+    const rem = Math.max(0, Math.floor((target - nowMs) / 1000));
+    const mins = Math.floor(rem / 60);
+    const secs = rem % 60;
+    return `${tr("meta_next", "Next Update in")} ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
+  }
+
   function renderMetaStrip() {
     const el = document.getElementById("metaStrip");
     if (!el) return;
@@ -95,10 +110,16 @@
     const m = STATE.metrics;
     if (!m) return;
     const spotRef = STATE.liveSpot?.binance || m.spot_flow?.live_spot_ref;
+    const parts = String(m.built || "").split(" / ");
+    const utcStr = parts[0] || m.built || "unstamped";
+    const sgtStr = parts[1] || "";
     el.innerHTML = `
-      ${!m.complete ? `<span class="badge warn">PARTIAL</span>` : ""}
-      <span>Updated: ${esc(m.built)}</span>
-      ${spotRef ? `<span>Spot: <b>${fmtUsd(spotRef, 2)}</b></span>` : ""}
+      ${!m.complete ? `<div><span class="badge warn">PARTIAL</span></div>` : ""}
+      <div><b>${esc(tr("meta_updated", "Updated:"))}</b></div>
+      <div>${esc(utcStr)}</div>
+      ${sgtStr ? `<div>${esc(sgtStr)}</div>` : ""}
+      <div id="nextUpdateText">${esc(formatNextUpdate(m.built_ts))}</div>
+      ${spotRef ? `<div>${esc(tr("meta_spot", "Spot:"))} <b>${fmtUsd(spotRef, 2)}</b></div>` : ""}
     `;
   }
 
@@ -834,4 +855,10 @@
   setTab(initTab);
   loadAll();
   setInterval(refreshLiveSpot, 15000);
+  setInterval(() => {
+    const nxt = document.getElementById("nextUpdateText");
+    if (nxt && STATE.metrics) {
+      nxt.textContent = formatNextUpdate(STATE.metrics.built_ts);
+    }
+  }, 1000);
 })();
