@@ -13,7 +13,7 @@
 
   const DICT = {
     en: {
-      brand: "BTC Desktop 2027+",
+      brand: "BTC Companion 2027+",
       refresh_btn: "Refresh",
       mode_simple: "Simple (Beginner)",
       mode_pro: "Pro Terminal",
@@ -99,7 +99,7 @@
       bl_3_in: "5D ETF inflows ({etf5}) backed by {scvd7} 7D spot CVD and SOPR {sopr} show healthier spot demand.",
     },
     zh: {
-      brand: "BTC Desktop 2027+",
+      brand: "BTC Companion 2027+",
       refresh_btn: "刷新数据",
       mode_simple: "新手简明模式",
       mode_pro: "专业终端模式",
@@ -185,7 +185,7 @@
       bl_3_in: "过去 5 日 ETF 净流入（{etf5}）配合现货买盘（{scvd7}）与 SOPR {sopr}，显示真实承接需求正在恢复。",
     },
     id: {
-      brand: "BTC Desktop 2027+",
+      brand: "BTC Companion 2027+",
       refresh_btn: "Muat Ulang",
       mode_simple: "Simpel (Pemula)",
       mode_pro: "Terminal Pro",
@@ -271,7 +271,7 @@
       bl_3_in: "Arus masuk ETF 5H ({etf5}) bersama CVD spot 7H ({scvd7}) dan SOPR {sopr} menunjukkan permintaan spot yang sehat.",
     },
     ko: {
-      brand: "BTC Desktop 2027+",
+      brand: "BTC Companion 2027+",
       refresh_btn: "새로고침",
       mode_simple: "초보자 간편 모드",
       mode_pro: "프로 터미널 모드",
@@ -357,7 +357,7 @@
       bl_3_in: "5일 ETF 순유입({etf5})과 7일 현물 CVD({scvd7}), SOPR {sopr}가 안정적인 현물 수요를 뒷받침합니다.",
     },
     ja: {
-      brand: "BTC Desktop 2027+",
+      brand: "BTC Companion 2027+",
       refresh_btn: "更新",
       mode_simple: "シンプル (初心者向け)",
       mode_pro: "プロターミナル",
@@ -443,7 +443,7 @@
       bl_3_in: "5日ETF純流入（{etf5}）に加え7日現物CVD（{scvd7}）とSOPR {sopr} が健全な現物需要を示しています。",
     },
     es: {
-      brand: "BTC Desktop 2027+",
+      brand: "BTC Companion 2027+",
       refresh_btn: "Actualizar",
       mode_simple: "Simple (Principiante)",
       mode_pro: "Terminal Pro",
@@ -529,7 +529,7 @@
       bl_3_in: "Entradas ETF 5D ({etf5}) junto a CVD spot 7D ({scvd7}) y SOPR {sopr} respaldan una demanda spot más sólida.",
     },
     fr: {
-      brand: "BTC Desktop 2027+",
+      brand: "BTC Companion 2027+",
       refresh_btn: "Actualiser",
       mode_simple: "Simple (Débutant)",
       mode_pro: "Terminal Pro",
