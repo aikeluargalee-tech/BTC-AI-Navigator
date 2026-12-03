@@ -186,6 +186,8 @@ def test_standard_data_feed_exports():
         assert domain in metrics and isinstance(metrics[domain], dict), f"Missing domain in metrics.json: {domain}"
 
     assert metrics["onchain"]["exchange_netflow"] is None, "onchain.exchange_netflow must remain null (UNAVAILABLE)"
+    assert "coinmetrics_ts" in metrics["onchain"], "Missing coinmetrics_ts key in onchain"
+    assert "algoros_ts" in metrics["onchain"], "Missing algoros_ts key in onchain"
     assert "sth_realized_price_usd" in metrics["onchain"], "Missing sth_realized_price_usd key in onchain"
     assert "mvrv_z_score" in metrics["onchain"], "Missing mvrv_z_score key in onchain"
     sopr = metrics["onchain"].get("sopr")

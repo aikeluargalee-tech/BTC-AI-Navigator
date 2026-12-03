@@ -825,6 +825,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
 
     m_onchain = {
         "ts": int(s4_stamp) if s4_stamp else None,
+        "coinmetrics_ts": int(s4_stamp) if s4_stamp else None,
+        "algoros_ts": int(sopr_ts) if alg_fresh and sopr_ts else None,
         "price_usd": _num(cm_price[-1][1], 2) if cm_price else None,
         "price_30d_pct": _num(p30, 2),
         "mvrv": _num(cm_mvrv[-1][1], 4) if cm_mvrv else None,
