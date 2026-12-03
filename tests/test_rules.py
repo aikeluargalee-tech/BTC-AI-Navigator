@@ -158,6 +158,37 @@ def test_volume_profile_true_extrema():
     assert any(59000 <= x <= 61000 for x in vp2["lvns"]), f"Missed bimodal interior valley LVN near 60k: {vp2}"
 
 
+def test_standard_data_feed_exports():
+    """data.md and metrics.json must export prompt-free, schema-versioned standard feeds matching pack.json."""
+    dm = ROOT / "data.md"
+    mj = ROOT / "metrics.json"
+    pj = ROOT / "pack.json"
+    if not (dm.exists() and mj.exists() and pj.exists()):
+        return
+
+    data_text = dm.read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert re.match(r"^# PACK \d+ ·", data_text), "data.md must start with '# PACK <N> ·'"
+    assert "# BTC AI Trading Navigator" not in data_text, "data.md must be prompt-free"
+    expected_data = _data_section()
+    if expected_data is not None:
+        assert data_text == expected_data.strip() + "\n", "data.md must match pack.md data section exactly"
+
+    metrics_raw = mj.read_text(encoding="utf-8")
+    assert "BTC AI Trading Navigator" not in metrics_raw, "metrics.json must be prompt-free"
+    metrics = json.loads(metrics_raw)
+    pack_meta = json.loads(pj.read_text(encoding="utf-8"))
+
+    assert metrics.get("schema_version") == "1.0", f"Unexpected schema_version: {metrics.get('schema_version')}"
+    assert metrics.get("source") == "BTC-AI-Navigator", f"Unexpected source: {metrics.get('source')}"
+    assert metrics.get("pack_no") == pack_meta.get("pack_no"), "metrics.json pack_no mismatch with pack.json"
+
+    for domain in ("structure", "spot_flow", "derivs", "onchain", "flows", "macro"):
+        assert domain in metrics and isinstance(metrics[domain], dict), f"Missing domain in metrics.json: {domain}"
+
+    assert metrics["onchain"]["sopr"] is None, "onchain.sopr must remain null (UNAVAILABLE)"
+    assert metrics["onchain"]["exchange_netflow"] is None, "onchain.exchange_netflow must remain null (UNAVAILABLE)"
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

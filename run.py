@@ -99,6 +99,8 @@ def main():
     pack_no = max(1, cur_no) if rebuild_only else (cur_no + 1)
 
     data_md, meta = pack.build(con, extras=extras, now_ts=now_ts, pack_no=pack_no)
+    metrics = meta.pop("metrics", None)
+    clean_data_md = data_md.strip() + "\n"
     combined_md = data_md.strip() + "\n\n---\n\n" + prompt_text + "\n"
     quick_combined_md = data_md.strip() + "\n\n---\n\n" + quick_prompt_text + "\n"
 
@@ -109,9 +111,11 @@ def main():
     meta["quick_prompt_chars"] = len(quick_prompt_text)
     meta["quick_total_chars"] = len(quick_combined_md)
 
+    (ROOT / "data.md").write_text(clean_data_md, encoding="utf-8")
+    (ROOT / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
     (ROOT / "pack.md").write_text(combined_md, encoding="utf-8")
     (ROOT / "pack-quick.md").write_text(quick_combined_md, encoding="utf-8")
-    (ROOT / "pack.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    (ROOT / "pack.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
 
     if not rebuild_only:
         store.set_pack_no(con, pack_no)
