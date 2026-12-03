@@ -257,6 +257,9 @@
     host.innerHTML = `
       ${banner(1, "hdr_1", "DECISION & SPOT TAPE", "hdr_1_sub", "Plain-English market health check first, followed by live prices and key levels.")}
       ${bottomCard(STATE.blOverview || "")}
+      <div class="video-card">
+        <video controls playsinline preload="metadata" src="./assets/overview-video.mp4"></video>
+      </div>
       ${plainHtml}
 
       <div class="card">
