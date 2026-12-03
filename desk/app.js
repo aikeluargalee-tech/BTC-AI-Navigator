@@ -55,7 +55,6 @@
     traps: null,
     promptDeep: "",
     liveSpot: null,
-    uiMode: "simple",
     activeTab: "overview",
     vpWindow: "30d",
     trapPillar: "ALL",
@@ -268,16 +267,16 @@
         <div class="grid-4" style="margin-bottom:8px;">
           ${vKeys.map((k) => `<div class="stat"><div class="k">${esc(k.toUpperCase())}</div><div class="v">${fmtUsd(venues[k], 2)}</div><div class="sub">${esc(STATE.liveSpot?.[k] ? tr("src_live", "Live tick") : tr("src_snap", "Snapshot"))}</div></div>`).join("")}
         </div>
-        <div class="grid-3 pro-only">
+        <div class="grid-3">
           <div class="stat"><div class="k">${esc(tr("lbl_cb_live", "Coinbase Premium (Live)"))}</div><div class="v ${Number(sf.coinbase_premium_bps) >= 0 ? "up-txt" : "dn-txt"}">${fmtSigned(sf.coinbase_premium_bps, 2, " bps")}</div><div class="sub">${fmtSignedUsd(sf.coinbase_premium_usd, 2)}</div></div>
           <div class="stat"><div class="k">${esc(tr("lbl_cb_24h", "Coinbase Premium (24H Avg)"))}</div><div class="v">${fmtSigned(sf.coinbase_premium_24h_avg_bps, 2, " bps")}</div><div class="sub">${esc(tr("lbl_7d_avg", "7D Avg:"))} ${fmtSigned(sf.coinbase_premium_7d_avg_bps, 2, " bps")}</div></div>
           <div class="stat"><div class="k">${esc(tr("lbl_taker_ratio", "Spot Taker Buy Ratio (1D)"))}</div><div class="v">${fmtNum(sf.last_1d_taker_buy_ratio_pct, 2, "%")}</div><div class="sub">${esc(tr("lbl_net_taker", "Net taker:"))} ${fmtSigned(sf.last_1d_net_taker_btc, 0, " BTC")}</div></div>
         </div>
       </div>
 
-      ${g ? `<div class="card pro-only"><h3><span>${esc(tr("gate_title", "Spot Entry Filter (G → A → T → E)"))}</span></h3>${gateHtml}</div>` : ""}
+      ${g ? `<div class="card"><h3><span>${esc(tr("gate_title", "Spot Entry Filter (G → A → T → E)"))}</span></h3>${gateHtml}</div>` : ""}
 
-      <div class="card pro-only">
+      <div class="card">
         <h3><span>${esc(tr("pulse_title", "Key Market Signals Explained"))}</span></h3>
         <div class="grid-4">
           <div class="stat"><div class="k">${esc(tr("lbl_1d_closed", "1D Closed / ADX / RSI"))}</div><div class="v">${fmtUsd(d1.close, 0)}</div><div class="sub">ADX ${fmtNum(d1.adx14, 1)} · RSI ${fmtNum(d1.rsi14, 1)} · ${esc(tr("lbl_4h_pos", "4H Pos"))} ${fmtNum(h4.range_20?.close_pos_pct, 0, "%")}</div></div>
@@ -286,7 +285,6 @@
           <div class="stat"><div class="k">${esc(tr("lbl_mvrv_sopr", "MVRV / Algoros SOPR"))}</div><div class="v">${fmtNum(oc.mvrv, 3)} / ${fmtNum(oc.sopr, 3)}</div><div class="sub">${esc(tr("lbl_next_usd_high", "Next USD High:"))} ${calText}</div></div>
         </div>
       </div>
-      <div class="simple-note mut" style="margin-bottom:8px;">${esc(tr("pro_note", "Switch to Pro Terminal above to inspect full quant tables."))}</div>
       ${(m.sections || []).some((s) => s.status !== "OK")
         ? `<div class="card">
             <h3><span>${esc(tr("degraded_feeds", "Degraded Feeds"))}</span></h3>
@@ -312,7 +310,7 @@
         <div class="stat"><div class="k">VAL</div><div class="v">${fmtUsd(vp.val, 0)}</div><div class="sub">${esc(tr("va_low", "70% Value Area Low"))}</div></div>
         <div class="stat"><div class="k">${esc(tr("hvn_lvn_title", "Interior HVN / LVN"))}</div><div class="v" style="font-size:11px;">HVN: ${(vp.hvns || []).map((x) => fmtUsd(x, 0)).join(", ") || noneLbl}</div><div class="sub">LVN: ${(vp.lvns || []).map((x) => fmtUsd(x, 0)).join(", ") || noneLbl}</div></div>
       </div>
-      <div class="vp-hist pro-only">
+      <div class="vp-hist">
         ${rows
           .map((b) => {
             const w = Math.max(1, (b.v / maxV) * 100);
@@ -398,7 +396,7 @@
       </div>
 
       <div class="grid-2">
-        <div class="card pro-only">
+        <div class="card">
           <h3><span>${esc(tr("pivots_title", "Observed 1D Fractal Pivots (k=2)"))}</span></h3>
           <div class="tbl-wrap"><table>
             <thead><tr><th>${esc(tr("th_type", "Type"))}</th><th>${esc(tr("th_date_utc", "Date (UTC)"))}</th><th class="num">${esc(tr("th_price", "Price"))}</th><th class="num">${esc(tr("th_vs_spot", "vs Spot"))}</th></tr></thead>
@@ -491,7 +489,7 @@
             <div class="stat"><div class="k">${esc(tr("lbl_dvol_vp", "DVOL & Variance Premium"))}</div><div class="v">${fmtNum(opt.dvol, 2, "%")}</div><div class="sub">${opt.dvol_percentile != null ? `${fmtNum(opt.dvol_percentile, 1)}/100${opt.dvol_window_days != null ? ` (${opt.dvol_window_days}d)` : ""}` : tr("unavailable", "UNAVAILABLE")} · DVOL−RV30 ${fmtSigned(opt.variance_premium, 2, " pts")}</div></div>
             <div class="stat"><div class="k">${esc(tr("lbl_target_exp", "Target Expiry"))} (${esc(opt.target_expiry || "—")})</div><div class="v">${esc(tr("lbl_atm_iv", "ATM IV"))} ${fmtNum(opt.atm_iv, 1, "%")}</div><div class="sub">${esc(tr("lbl_wing_skew", "Wing Skew"))} ${fmtSigned(opt.wing_skew, 1, " pts")} · ${esc(tr("lbl_total_oi", "Total OI"))} ${fmtNum(opt.total_oi_contracts, 0)}</div></div>
           </div>
-          <div class="tbl-wrap pro-only"><table>
+          <div class="tbl-wrap"><table>
             <thead><tr><th>${esc(tr("th_expiry", "Expiry"))}</th><th class="num">${esc(tr("th_dte", "DTE"))}</th><th class="num">${esc(tr("th_oi_contracts", "OI Contracts"))}</th></tr></thead>
             <tbody>
               ${(opt.upcoming_expiries || []).map((e) => `<tr><td>${esc(e.expiry)}</td><td class="num">${fmtNum(e.dte, 1, "d")}</td><td class="num">${fmtNum(e.oi_contracts, 0)}</td></tr>`).join("")}
@@ -749,7 +747,7 @@
           <button type="button" class="btn btn-primary" id="btnCopyAi">${esc(tr("copy_btn", "[Copy Packet to AI]"))}</button>
           <span class="mut" id="aiCopyMsg"></span>
         </div>
-        <details class="trap-item pro-only" style="margin-bottom:0;">
+        <details class="trap-item" style="margin-bottom:0;">
           <summary>${esc(tr("preview_pkt", "Preview Packet"))} (${txt.length.toLocaleString()} ${esc(tr("chars_lbl", "chars"))})</summary>
           <pre class="pre-box" style="margin-top:8px;">${esc(txt)}</pre>
         </details>
@@ -845,24 +843,7 @@
     refreshLiveSpot();
   }
 
-  function setUiMode(mode) {
-    STATE.uiMode = mode === "pro" ? "pro" : "simple";
-    document.body.classList.toggle("mode-simple", STATE.uiMode === "simple");
-    document.body.classList.toggle("mode-pro", STATE.uiMode === "pro");
-    document.querySelectorAll(".mode-btn[data-ui-mode]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.uiMode === STATE.uiMode);
-    });
-    try {
-      localStorage.setItem("navigator_desk_uimode", STATE.uiMode);
-    } catch (_) {}
-  }
-
   document.addEventListener("click", (e) => {
-    const mBtn = e.target.closest(".mode-btn[data-ui-mode]");
-    if (mBtn) {
-      setUiMode(mBtn.dataset.uiMode);
-      return;
-    }
     const tBtn = e.target.closest(".tab-btn[data-tab]");
     if (tBtn) {
       setTab(tBtn.dataset.tab);
@@ -910,10 +891,6 @@
   if (window.DeskI18n) {
     window.DeskI18n.setLang(window.DeskI18n.getLang());
   }
-  const initUiMode = (() => {
-    try { return localStorage.getItem("navigator_desk_uimode"); } catch (_) { return null; }
-  })() || "simple";
-  setUiMode(initUiMode);
   const initTab = new URLSearchParams(location.search).get("tab") || (() => {
     try { return localStorage.getItem("navigator_desk_tab"); } catch (_) { return null; }
   })() || "overview";
