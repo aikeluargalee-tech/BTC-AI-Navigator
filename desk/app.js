@@ -82,14 +82,10 @@
     }
     const m = STATE.metrics;
     if (!m) return;
-    const badgeCls = m.complete ? "up" : "warn";
-    const statusTxt = m.complete ? "COMPLETE" : "PARTIAL";
     const spotRef = STATE.liveSpot?.binance || m.spot_flow?.live_spot_ref;
     el.innerHTML = `
-      <span class="badge acc">PACK ${esc(m.pack_no)}</span>
-      <span class="badge ${badgeCls}">${statusTxt}</span>
-      <span class="badge">${esc(m.pack_version)}</span>
-      <span>Built: ${esc(m.built)}</span>
+      ${!m.complete ? `<span class="badge warn">PARTIAL</span>` : ""}
+      <span>Updated: ${esc(m.built)}</span>
       ${spotRef ? `<span>Spot: <b>${fmtUsd(spotRef, 2)}</b></span>` : ""}
     `;
   }
@@ -120,7 +116,6 @@
       <div class="stat">
         <div class="k">BTC-GATE-Protocol</div>
         <div class="v">${esc(tr("unavailable", "UNAVAILABLE"))}</div>
-        <div class="sub">Decision overlay only fetches on same-origin GitHub Pages (?gate=URL in local test). Navigator metrics run 100% standalone.</div>
       </div>
     `;
     if (g) {
@@ -184,27 +179,14 @@
           <div class="stat"><div class="k">MVRV / Algoros SOPR</div><div class="v">${fmtNum(oc.mvrv, 3)} / ${fmtNum(oc.sopr, 3)}</div><div class="sub">Next USD High: ${calText}</div></div>
         </div>
       </div>
-
-      <div class="card">
-        <h3><span>${esc(tr("flags_title", "Navigator Flags & Declared Gaps"))}</span></h3>
-        <div class="tbl-wrap"><table>
-          <thead><tr><th>Section</th><th>Status</th><th class="num">Age (h)</th><th>Stamp (UTC / SGT)</th></tr></thead>
-          <tbody>
-            ${(m.sections || []).map((s) => `
-              <tr>
-                <td><b>${esc(s.title)}</b></td>
-                <td><span class="badge ${s.status === "OK" ? "up" : "warn"}">${esc(s.status)}</span></td>
-                <td class="num">${fmtNum(s.age_h, 1, "h")}</td>
-                <td>${esc(fmtTsPair(s.stamp))}</td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table></div>
-        <ul class="flag-list" style="margin-top:8px;">
-          ${(m.flags || []).map((f) => `<li>${esc(f)}</li>`).join("")}
-          <li><b>Declared Gaps:</b> ${esc((m.gaps || []).join(", ") || "none")}</li>
-        </ul>
-      </div>
+      ${(m.sections || []).some((s) => s.status !== "OK")
+        ? `<div class="card">
+            <h3><span>Degraded Feeds</span></h3>
+            <ul class="flag-list">
+              ${(m.sections || []).filter((s) => s.status !== "OK").map((s) => `<li><b>${esc(s.title)}:</b> ${esc(s.status)} (${fmtNum(s.age_h, 1, "h")})</li>`).join("")}
+            </ul>
+          </div>`
+        : ""}
     `;
   }
 
@@ -566,12 +548,6 @@
           <button type="button" class="btn btn-primary" id="btnCopyAi">${esc(tr("copy_btn", "[Copy Packet]"))}</button>
           <button type="button" class="btn" id="btnDlAi">${esc(tr("dl_btn", "[Download .MD]"))}</button>
           <span class="mut" id="aiCopyMsg"></span>
-        </div>
-        <div class="actions">
-          <a class="btn" href="https://chatgpt.com/" target="_blank" rel="noopener">ChatGPT ↗</a>
-          <a class="btn" href="https://gemini.google.com/app" target="_blank" rel="noopener">Gemini ↗</a>
-          <a class="btn" href="https://www.claude.ai/" target="_blank" rel="noopener">Claude ↗</a>
-          <a class="btn" href="https://grok.com/" target="_blank" rel="noopener">Grok ↗</a>
         </div>
         <pre class="pre-box">${esc(txt)}</pre>
       </div>
