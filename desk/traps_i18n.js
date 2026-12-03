@@ -48,7 +48,7 @@
         bonus: "Esai Bonus",
       },
       guardrails: {
-        1: ["Pisahkan Aset Inti & Kas Taktis", "Jangan panik menjual BTC jangka panjang saat volatil intraday, dan jangan buru-buru habiskan USDT saat makro RED hanya karena terlihat 'murah'."],
+        1: ["Pisahkan Aset Inti & Kas Taktis", "Jangan panik menjual BTC jangka panjang saat volatil intraday, dan jangan buru-buru habiskan USDT saat makro MERAH hanya karena terlihat 'murah'."],
         2: ["Penutupan Candle Mengalahkan Sumbu", "Sumbu intraday yang menembus level kunci sering kali jebakan sapuan likuiditas; konfirmasi butuh candle 1H/4H/1D tertutup."],
         3: ["Disiplin Pasca-Sapuan", "Biarkan zona likuidasi terdekat disapu lebih dulu, baru masuk setelah candle konfirmasi merebut kembali support."],
         4: ["Aliran Terjadi Lebih Penting dari Order Pasif", "Heatmap likuidasi hanyalah estimasi dan tembok orderbook L2 bisa dibatalkan instan—hanya volume tereksekusi yang nyata."],

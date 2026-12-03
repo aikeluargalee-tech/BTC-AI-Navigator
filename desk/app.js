@@ -4,6 +4,12 @@
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+  const fmtRich = (s) =>
+    esc(s)
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*]+?)\*(?!\*)/g, "$1<em>$2</em>")
+      .replace(/`([^`]+?)`/g, "<code>$1</code>");
+
   const tr = (k, fb) => (window.DeskI18n ? window.DeskI18n.t(k, fb) : fb) || fb;
 
   const fmtUsd = (v, dp = 2) => {
@@ -200,7 +206,7 @@
       host.innerHTML = `
         <div id="${beforeId}"></div>
         <div class="video-card">
-          <video controls playsinline preload="metadata" src="${esc(videoSrc)}"></video>
+          <video autoplay muted loop playsinline controls preload="metadata" src="${esc(videoSrc)}"></video>
         </div>
         ${afterId ? `<div id="${afterId}"></div>` : ""}
       `;
@@ -417,7 +423,7 @@
               <td class="num">${fmtUsd(h1.atr14, 2)}</td>
               <td class="num">—</td>
               <td class="num">—</td>
-              <td>7D VWAP ${fmtUsd(h1.rolling_vwap_7d, 2)} · 30D VWAP ${fmtUsd(h1.rolling_vwap_30d, 2)} · AVWAP High ${fmtUsd(h1.anchored_vwap_swing_high?.vwap, 2)} · AVWAP Low ${fmtUsd(h1.anchored_vwap_swing_low?.vwap, 2)}</td>
+              <td>7D VWAP ${fmtUsd(h1.rolling_vwap_7d, 2)} · 30D VWAP ${fmtUsd(h1.rolling_vwap_30d, 2)} · ${esc(tr("avwap_high", "AVWAP High"))} ${fmtUsd(h1.anchored_vwap_swing_high?.vwap, 2)} · ${esc(tr("avwap_low", "AVWAP Low"))} ${fmtUsd(h1.anchored_vwap_swing_low?.vwap, 2)}</td>
             </tr>
           </tbody>
         </table></div>
@@ -727,9 +733,9 @@
                 <span class="badge">${esc(pBadge)}</span>
               </summary>
               <div style="margin-top:6px;">
-                <p style="margin:0 0 4px;"><b>${esc(tr("trap_mistake", "Mistake:"))}</b> ${esc(loc.mistake)}</p>
-                <p style="margin:0 0 4px;" class="up-txt"><b>${esc(tr("trap_defense", "Defense:"))}</b> ${esc(loc.defense)}</p>
-                ${!loc.localized && (it.quick_steps || []).length ? `<ul class="flag-list">${it.quick_steps.map((s) => typeof s === "string" ? `<li>${esc(s)}</li>` : `<li><b>${esc(s.num)}. ${esc(s.title)}:</b> ${esc(s.detail)}</li>`).join("")}</ul>` : ""}
+                <p style="margin:0 0 4px;"><b>${esc(tr("trap_mistake", "Mistake:"))}</b> ${fmtRich(loc.mistake)}</p>
+                <p style="margin:0 0 4px;" class="up-txt"><b>${esc(tr("trap_defense", "Defense:"))}</b> ${fmtRich(loc.defense)}</p>
+                ${!loc.localized && (it.quick_steps || []).length ? `<ul class="flag-list">${it.quick_steps.map((s) => typeof s === "string" ? `<li>${fmtRich(s)}</li>` : `<li><b>${esc(s.num)}. ${fmtRich(s.title)}:</b> ${fmtRich(s.detail)}</li>`).join("")}</ul>` : ""}
               </div>
             </details>
           `;
@@ -741,7 +747,7 @@
         <div class="grid-2">
           ${(tData.guardrails || []).map((g) => {
             const gl = ti ? ti.guardrail(g.num, g.title, g.text) : g;
-            return `<div class="stat"><div class="k">#${g.num} · ${esc(gl.title)}</div><div class="sub" style="margin-top:3px;color:var(--text);">${esc(gl.text)}</div></div>`;
+            return `<div class="stat"><div class="k">#${g.num} · ${esc(gl.title)}</div><div class="sub" style="margin-top:3px;color:var(--text);">${fmtRich(gl.text)}</div></div>`;
           }).join("")}
         </div>
       </div>

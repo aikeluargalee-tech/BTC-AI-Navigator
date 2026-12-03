@@ -1658,6 +1658,19 @@
     if (DICT[code]) Object.assign(DICT[code], EXT[code]);
   });
 
+  const POLISH = {
+    en: { avwap_high: "AVWAP High", avwap_low: "AVWAP Low" },
+    zh: { avwap_high: "锚定VWAP(高点)", avwap_low: "锚定VWAP(低点)" },
+    id: { lbl_cb_live: "Premi Coinbase (Langsung)", avwap_high: "AVWAP Puncak", avwap_low: "AVWAP Dasar" },
+    ko: { avwap_high: "AVWAP 고점", avwap_low: "AVWAP 저점" },
+    ja: { avwap_high: "AVWAP 高値", avwap_low: "AVWAP 安値" },
+    es: { avwap_high: "AVWAP Máximo", avwap_low: "AVWAP Mínimo" },
+    fr: { lbl_cb_live: "Prime Coinbase (En direct)", avwap_high: "AVWAP Sommet", avwap_low: "AVWAP Creux" },
+  };
+  Object.keys(POLISH).forEach((code) => {
+    if (DICT[code]) Object.assign(DICT[code], POLISH[code]);
+  });
+
   let cur = "en";
   try {
     const saved = localStorage.getItem("navigator_desk_lang");
