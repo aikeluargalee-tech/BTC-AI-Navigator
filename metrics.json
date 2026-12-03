@@ -1,33 +1,33 @@
 {
   "schema_version": "1.0",
   "source": "BTC-AI-Navigator",
-  "pack_no": 10,
+  "pack_no": 11,
   "pack_version": "navigator v1.1",
-  "built": "2026-12-03 05:19:26 UTC / 2026-12-03 13:19:26 SGT",
-  "built_ts": 1796275166,
+  "built": "2026-12-03 05:38:12 UTC / 2026-12-03 13:38:12 SGT",
+  "built_ts": 1796276292,
   "as_of": "2026-12-02 00:00:00 UTC / 2026-12-02 08:00:00 SGT",
   "as_of_ts": 1796169600,
-  "newest_ts": 1796275161,
+  "newest_ts": 1796276286,
   "complete": true,
   "sections": [
     {
       "id": "structure",
       "title": "1 STRUCTURE · own closed UTC klines",
       "stamp": 1796270400,
-      "age_h": 1.3,
+      "age_h": 1.6,
       "status": "OK"
     },
     {
       "id": "spot_flow",
       "title": "2 SPOT FLOW & BOOK · executed + L2",
-      "stamp": 1796275160,
+      "stamp": 1796276285,
       "age_h": 0.0,
       "status": "OK"
     },
     {
       "id": "derivs",
       "title": "3 DERIVS · OKX + Deribit + CMC",
-      "stamp": 1796275161,
+      "stamp": 1796276286,
       "age_h": 0.0,
       "status": "OK"
     },
@@ -35,20 +35,20 @@
       "id": "onchain",
       "title": "4 ON-CHAIN · CoinMetrics · daily",
       "stamp": 1796169600,
-      "age_h": 29.3,
+      "age_h": 29.6,
       "status": "OK"
     },
     {
       "id": "flows",
       "title": "5 FLOWS · ETF + Stablecoins",
       "stamp": 1796256000,
-      "age_h": 5.3,
+      "age_h": 5.6,
       "status": "OK"
     },
     {
       "id": "macro",
       "title": "6 MACRO · Yahoo + FRED",
-      "stamp": 1796274561,
+      "stamp": 1796275684,
       "age_h": 0.2,
       "status": "OK"
     }
@@ -133,13 +133,13 @@
         "low": 57873.0,
         "high": 61500.0,
         "close_pos_pct": 41.5,
-        "live_pos_pct": 15.0
+        "live_pos_pct": 0.0
       },
       "range_60": {
         "low": 57300.38,
         "high": 64603.12,
         "close_pos_pct": 28.5,
-        "live_pos_pct": 15.3
+        "live_pos_pct": 6.4
       },
       "pivots": {
         "highs": [
@@ -1450,19 +1450,19 @@
     }
   },
   "spot_flow": {
-    "ts": 1796275160,
+    "ts": 1796276285,
     "venues": {
-      "binance": 58418.01,
-      "coinbase": 58330.17,
-      "kraken": 58344.7,
-      "okx": 58415.9
+      "binance": 57768.01,
+      "coinbase": 57675.56,
+      "kraken": 57676.1,
+      "okx": 57766.9
     },
-    "live_spot_ref": 58418.01,
-    "venue_spread_pct": 0.1506,
+    "live_spot_ref": 57768.01,
+    "venue_spread_pct": 0.1603,
     "venues_agree": false,
-    "coinbase_premium_usd": -87.84,
-    "coinbase_premium_bps": -15.04,
-    "coinbase_premium_24h_avg_bps": -12.38,
+    "coinbase_premium_usd": -92.45,
+    "coinbase_premium_bps": -16.0,
+    "coinbase_premium_24h_avg_bps": -12.62,
     "coinbase_premium_7d_avg_bps": null,
     "spot_cvd_btc": {
       "24h": 1602.07,
@@ -1479,111 +1479,113 @@
       ],
       "bands": {
         "0.5": {
-          "bid_btc": 455.997,
-          "ask_btc": 402.068,
-          "imb_pct": 6.28
+          "bid_btc": 459.17,
+          "ask_btc": 271.078,
+          "imb_pct": 25.76
         },
         "1.0": {
-          "bid_btc": 826.166,
-          "ask_btc": 462.485,
-          "imb_pct": 28.22
+          "bid_btc": 669.997,
+          "ask_btc": 347.913,
+          "imb_pct": 31.64
         },
         "2.0": {
-          "bid_btc": 976.038,
-          "ask_btc": 502.193,
-          "imb_pct": 32.05
+          "bid_btc": 876.242,
+          "ask_btc": 374.937,
+          "imb_pct": 40.07
         }
       },
       "top_bid_wall": {
-        "price": 58000.0,
-        "btc": 124.683,
+        "price": 56000.0,
+        "btc": 68.186,
         "venue": "coinbase"
       },
       "top_ask_wall": {
-        "price": 58473.7,
-        "btc": 34.204,
+        "price": 57739.7,
+        "btc": 15.0,
         "venue": "kraken"
       }
     }
   },
   "derivs": {
-    "ts": 1796275161,
+    "ts": 1796276286,
     "funding_8h_pct": {
-      "okx": 0.0052,
-      "deribit": 0.0,
+      "okx": 0.005024,
+      "deribit": -0.000575,
       "cmc_avg": null
     },
-    "okx_funding_percentile_90d": 53.7,
+    "okx_funding_percentile_90d": 52.2,
     "okx_funding_samples": 270,
     "open_interest": {
-      "okx_btc": 34862.038,
-      "okx_usd": 2035535156.71,
-      "deribit_btc": 13941.322,
-      "deribit_usd": 813331280.0,
-      "okx_4h_delta_btc": 906.111,
-      "okx_4h_delta_pct": 2.669,
-      "okx_24h_delta_btc": 1498.574,
-      "okx_24h_delta_pct": 4.492
+      "okx_btc": 34906.533,
+      "okx_usd": 2015286783.37,
+      "deribit_btc": 14115.153,
+      "deribit_usd": 814280180.0,
+      "okx_4h_delta_btc": 932.036,
+      "okx_4h_delta_pct": 2.745,
+      "okx_24h_delta_btc": 1524.499,
+      "okx_24h_delta_pct": 4.57
     },
     "basis_pct": {
-      "okx": -0.0472,
-      "deribit": -0.0242
+      "okx": -0.0582,
+      "deribit": -0.0214
     },
-    "okx_perp_price": 58388.3,
+    "okx_perp_price": 57733.8,
     "perp_cvd_btc": {
-      "7d": -3163.04,
-      "30d": -40843.71
+      "7d": -4558.57,
+      "30d": -42239.24
     },
     "okx_top_trader": {
-      "ls_ratio": 2.316,
-      "long_pct": 69.84
+      "ls_ratio": 2.431,
+      "long_pct": 70.86
     },
     "options": {
-      "dvol": 52.58,
-      "dvol_percentile": 96.8,
+      "dvol": 55.23,
+      "dvol_percentile": 98.8,
       "dvol_window_days": 251,
-      "variance_premium": 7.22,
+      "variance_premium": 9.87,
       "target_expiry": "11DEC26",
       "dte": 8.1,
-      "atm_iv": 52.36,
-      "wing_skew": 28.85,
-      "total_oi_contracts": 380351.0,
+      "atm_iv": 55.47,
+      "wing_skew": 38.65,
+      "total_oi_contracts": 380639.0,
       "upcoming_expiries": [
         {
           "expiry": "3DEC26",
           "dte": 0.1,
-          "oi_contracts": 4525
+          "oi_contracts": 4544
         },
         {
           "expiry": "4DEC26",
           "dte": 1.1,
-          "oi_contracts": 28938
+          "oi_contracts": 29143
         },
         {
           "expiry": "11DEC26",
           "dte": 8.1,
-          "oi_contracts": 16070
+          "oi_contracts": 16069
         }
       ],
       "largest_expiry": {
         "expiry": "25DEC26",
         "dte": 22.1,
-        "oi_contracts": 175583
+        "oi_contracts": 175605
       }
     },
     "liquidations_estimated_cmc": {
-      "total_24h_usd": 265962432.65,
-      "longs_24h_usd": 164204954.74,
-      "shorts_24h_usd": 101757477.91,
-      "change_24h_pct": -2.03,
-      "shorts_cluster_24h": 59313.75,
-      "longs_cluster_24h": 57641.75,
-      "magnet_7d": 63420.75,
-      "above_share_pct": 34.79
+      "total_24h_usd": 450091762.8,
+      "longs_24h_usd": 345556851.85,
+      "shorts_24h_usd": 104534910.95,
+      "change_24h_pct": 66.96,
+      "shorts_cluster_24h": 59955.0,
+      "longs_cluster_24h": 57333.0,
+      "magnet_7d": 55146.25,
+      "above_share_pct": 30.54
     }
   },
   "onchain": {
     "ts": 1796169600,
+    "coinmetrics_ts": 1796169600,
+    "algoros_ts": 1796258700,
     "price_usd": 58913.25,
     "price_30d_pct": -23.17,
     "mvrv": 1.1158,
@@ -1629,7 +1631,7 @@
     }
   },
   "macro": {
-    "ts": 1796274561,
+    "ts": 1796275684,
     "us10y": {
       "ts": 1796169600,
       "value": 5.08,
@@ -1644,8 +1646,8 @@
     },
     "dxy": {
       "ts": 1796256000,
-      "value": 105.06,
-      "change_5d_pct": 1.34,
+      "value": 105.05,
+      "change_5d_pct": 1.33,
       "source": "Yahoo"
     },
     "vix": {
@@ -1666,12 +1668,12 @@
     },
     "usd_calendar": {
       "status": "OK",
-      "fetched_ts": 1796275162,
+      "fetched_ts": 1796276286,
       "source": "ForexFactory",
       "reason": null,
       "next_high_ts": 1796391000,
       "next_high_title": "Average Hourly Earnings m/m",
-      "next_high_minutes": 1930.6,
+      "next_high_minutes": 1911.8,
       "events": [
         {
           "ts": 1796310000,
