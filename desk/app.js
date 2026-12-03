@@ -926,6 +926,55 @@
   if (window.DeskI18n) {
     window.DeskI18n.setLang(window.DeskI18n.getLang());
   }
+
+  let deferredPrompt = null;
+  const installBtn = document.getElementById("btnInstallApp");
+  const iosHint = document.getElementById("iosInstallHint");
+  const iosText = document.getElementById("iosInstallText");
+  const closeHintBtn = document.getElementById("btnCloseInstallHint");
+  const isStandalone = () =>
+    window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+
+  if (installBtn && !isStandalone() && isIos()) {
+    installBtn.hidden = false;
+  }
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    if (installBtn && !isStandalone()) installBtn.hidden = false;
+  });
+  window.addEventListener("appinstalled", () => {
+    deferredPrompt = null;
+    if (installBtn) installBtn.hidden = true;
+    if (iosHint) iosHint.hidden = true;
+  });
+  if (installBtn) {
+    installBtn.addEventListener("click", async () => {
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        try {
+          const res = await deferredPrompt.userChoice;
+          if (res?.outcome === "accepted") installBtn.hidden = true;
+        } catch (_) {}
+        deferredPrompt = null;
+      } else if (isIos() && iosHint && iosText) {
+        iosText.textContent = tr("install_ios", "To install on iPhone/iPad: tap Share (↑) in Safari, then tap 'Add to Home Screen'.");
+        iosHint.hidden = !iosHint.hidden;
+      }
+    });
+  }
+  if (closeHintBtn && iosHint) {
+    closeHintBtn.addEventListener("click", () => {
+      iosHint.hidden = true;
+    });
+  }
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    });
+  }
+
   const initTab = new URLSearchParams(location.search).get("tab") || (() => {
     try { return localStorage.getItem("navigator_desk_tab"); } catch (_) { return null; }
   })() || "overview";

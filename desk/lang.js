@@ -1659,13 +1659,50 @@
   });
 
   const POLISH = {
-    en: { avwap_high: "AVWAP High", avwap_low: "AVWAP Low" },
-    zh: { avwap_high: "锚定VWAP(高点)", avwap_low: "锚定VWAP(低点)" },
-    id: { lbl_cb_live: "Premi Coinbase (Langsung)", avwap_high: "AVWAP Puncak", avwap_low: "AVWAP Dasar" },
-    ko: { avwap_high: "AVWAP 고점", avwap_low: "AVWAP 저점" },
-    ja: { avwap_high: "AVWAP 高値", avwap_low: "AVWAP 安値" },
-    es: { avwap_high: "AVWAP Máximo", avwap_low: "AVWAP Mínimo" },
-    fr: { lbl_cb_live: "Prime Coinbase (En direct)", avwap_high: "AVWAP Sommet", avwap_low: "AVWAP Creux" },
+    en: {
+      avwap_high: "AVWAP High",
+      avwap_low: "AVWAP Low",
+      install_btn: "+ Install App",
+      install_ios: "To install on iPhone/iPad: tap Share (↑) in Safari, then tap 'Add to Home Screen'.",
+    },
+    zh: {
+      avwap_high: "锚定VWAP(高点)",
+      avwap_low: "锚定VWAP(低点)",
+      install_btn: "+ 安装应用",
+      install_ios: "在 iPhone/iPad 上安装：点击 Safari 底/顶部的分享图标 (↑)，选择「添加到主屏幕」。",
+    },
+    id: {
+      lbl_cb_live: "Premi Coinbase (Langsung)",
+      avwap_high: "AVWAP Puncak",
+      avwap_low: "AVWAP Dasar",
+      install_btn: "+ Pasang Aplikasi",
+      install_ios: "Pasang di iPhone/iPad: ketuk tombol Bagikan (↑) di Safari, lalu pilih 'Tambahkan ke Layar Utama'.",
+    },
+    ko: {
+      avwap_high: "AVWAP 고점",
+      avwap_low: "AVWAP 저점",
+      install_btn: "+ 앱 설치",
+      install_ios: "iPhone/iPad 설치: Safari 공유(↑) 버튼을 누른 뒤 '홈 화면에 추가'를 선택하세요.",
+    },
+    ja: {
+      avwap_high: "AVWAP 高値",
+      avwap_low: "AVWAP 安値",
+      install_btn: "+ アプリをインストール",
+      install_ios: "iPhone/iPad での導入：Safari の共有ボタン (↑) を押し、「ホーム画面に追加」を選択してください。",
+    },
+    es: {
+      avwap_high: "AVWAP Máximo",
+      avwap_low: "AVWAP Mínimo",
+      install_btn: "+ Instalar App",
+      install_ios: "En iPhone/iPad: pulsa Compartir (↑) en Safari y elige 'Añadir a pantalla de inicio'.",
+    },
+    fr: {
+      lbl_cb_live: "Prime Coinbase (En direct)",
+      avwap_high: "AVWAP Sommet",
+      avwap_low: "AVWAP Creux",
+      install_btn: "+ Installer l'App",
+      install_ios: "Sur iPhone/iPad : touchez Partager (↑) dans Safari puis « Sur l'écran d'accueil ».",
+    },
   };
   Object.keys(POLISH).forEach((code) => {
     if (DICT[code]) Object.assign(DICT[code], POLISH[code]);
