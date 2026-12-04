@@ -181,7 +181,8 @@
     const sopr = oc.sopr;
     const spot = liveSpotPrice(m) || d1.close;
     const calNext = calNextHigh(cal);
-    const calSoon = calNext.minutes != null && calNext.minutes <= 1440;
+    const calUnavail = !cal || cal.status === "UNAVAILABLE";
+    const calSoon = !calUnavail && calNext.minutes != null && calNext.minutes <= 1440;
 
     const invPx = g?.anchors?.invalidation?.price;
     const trimTriggered = !!(
@@ -198,7 +199,7 @@
     } else if ((dist != null && dist < 0 && etf5 != null && etf5 < 0) || calSoon) {
       postureCls = "dn";
       postureKey = "posture_wait";
-    } else if (dist != null && dist > 0 && (etf5 == null || etf5 >= 0) && !calSoon) {
+    } else if (dist != null && dist > 0 && (etf5 == null || etf5 >= 0) && !calSoon && !calUnavail) {
       postureCls = "up";
       postureKey = "posture_up";
     }
@@ -214,9 +215,12 @@
     const soprTxt = sopr != null
       ? tpl(sopr < 1 ? "t_sopr_loss" : "t_sopr_gain", "", { sopr: fmtNum(sopr, 3) })
       : "";
-    const riskTxt = calSoon
-      ? tpl("t_cal_soon", "", { title: calNext.title || tr("usd_data_fallback", "USD Data"), hrs: (calNext.minutes / 60).toFixed(1) })
-      : tr("t_cal_ok", "No urgent High-impact US macro release inside 24h.");
+    const moneyTxt = `${etfTxt} ${soprTxt}`.trim() || tr("unavailable", "UNAVAILABLE");
+    const riskTxt = calUnavail
+      ? tr("t_cal_unavail", "USD macro calendar UNAVAILABLE — verify upcoming US releases manually before trading.")
+      : calSoon
+        ? tpl("t_cal_soon", "", { title: calNext.title || tr("usd_data_fallback", "USD Data"), hrs: (calNext.minutes / 60).toFixed(1) })
+        : tr("t_cal_ok", "No urgent High-impact US macro release inside 24h.");
 
     const hasGateSupport = g?.anchors?.support?.price != null;
     const ceilPx = g?.anchors?.resistance?.price || vp.vah;
@@ -255,7 +259,7 @@
         </div>
         <div class="plain-points">
           <div class="plain-point"><strong>${esc(tr("lbl_trend", "1. Trend & Momentum"))}</strong>${esc(trendTxt)}</div>
-          <div class="plain-point"><strong>${esc(tr("lbl_money", "2. Big Money & Holders"))}</strong>${esc(`${etfTxt} ${soprTxt}`.trim())}</div>
+          <div class="plain-point"><strong>${esc(tr("lbl_money", "2. Big Money & Holders"))}</strong>${esc(moneyTxt)}</div>
           <div class="plain-point"><strong>${esc(tr("lbl_risk", "3. Next Major Catalyst"))}</strong>${esc(riskTxt)}</div>
         </div>
         <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--muted);margin:6px 0 4px;">${esc(tr("lbl_levels", "Key Price Levels to Watch"))}</div>
@@ -325,6 +329,10 @@
       const gCls = g.layer_g?.status === "CLEAR" ? "up" : "dn";
       const spot = liveSpotPrice(m) || g.live_price;
       const anchorDist = (px) => (spot && px ? fmtSigned(((px / spot) - 1) * 100, 2, "%") : "");
+      const anchorSub = (a, emptyKey, emptyFb) =>
+        a?.price != null
+          ? `${esc(a.date || "")}${anchorDist(a.price) ? ` (${anchorDist(a.price)})` : ""}`
+          : esc(tr(emptyKey, emptyFb));
       gateHtml = `
         <div class="actions" style="margin-bottom:8px;">
           <span class="badge ${verdictCls}">${esc(tr("gate_verdict", "VERDICT:"))} ${esc(g.verdict)}</span>
@@ -336,9 +344,9 @@
         </div>
         <div style="margin-bottom:8px;"><b>${esc(tr("gate_reason", "Reason:"))}</b> ${esc(g.reason || "—")} · <b>${esc(tr("gate_layer_g", "Layer G:"))}</b> ${esc(g.layer_g?.reason || "—")}</div>
         <div class="grid-3">
-          <div class="stat"><div class="k">${esc(tr("gate_res", "OBSERVED Resistance"))}</div><div class="v dn-txt">${fmtUsd(g.anchors?.resistance?.price, 1)}</div><div class="sub">${esc(g.anchors?.resistance?.date)} (${anchorDist(g.anchors?.resistance?.price)})</div></div>
-          <div class="stat"><div class="k">${esc(tr("gate_sup", "OBSERVED Support"))}</div><div class="v up-txt">${fmtUsd(g.anchors?.support?.price, 1)}</div><div class="sub">${esc(g.anchors?.support?.date)} (${anchorDist(g.anchors?.support?.price)})</div></div>
-          <div class="stat"><div class="k">${esc(tr("gate_inv", "Invalidation Anchor"))}</div><div class="v warn-txt">${fmtUsd(g.anchors?.invalidation?.price, 1)}</div><div class="sub">${esc(g.anchors?.invalidation?.date)} (${anchorDist(g.anchors?.invalidation?.price)})</div></div>
+          <div class="stat"><div class="k">${esc(tr("gate_res", "OBSERVED Resistance"))}</div><div class="v dn-txt">${fmtUsd(g.anchors?.resistance?.price, 1)}</div><div class="sub">${anchorSub(g.anchors?.resistance, "dash_none", "—")}</div></div>
+          <div class="stat"><div class="k">${esc(tr("gate_sup", "OBSERVED Support"))}</div><div class="v up-txt">${fmtUsd(g.anchors?.support?.price, 1)}</div><div class="sub">${anchorSub(g.anchors?.support, "gate_no_sup", "No confirmed 1D low below close")}</div></div>
+          <div class="stat"><div class="k">${esc(tr("gate_inv", "Invalidation Anchor"))}</div><div class="v warn-txt">${fmtUsd(g.anchors?.invalidation?.price, 1)}</div><div class="sub">${anchorSub(g.anchors?.invalidation, "dash_none", "—")}</div></div>
         </div>
       `;
     }
