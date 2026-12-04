@@ -114,6 +114,30 @@
     m?.structure?.h1?.close ||
     null;
 
+  function calNextHigh(cal) {
+    if (!cal || cal.status === "UNAVAILABLE") return { title: null, minutes: null };
+    const nowSec = Date.now() / 1000;
+    if (cal.next_high_ts != null && Number(cal.next_high_ts) > nowSec) {
+      return {
+        title: cal.next_high_title || null,
+        minutes: Math.max(0, (Number(cal.next_high_ts) - nowSec) / 60),
+      };
+    }
+    const upcoming = (cal.events || [])
+      .filter((e) => e.impact === "High" && e.ts != null && Number(e.ts) > nowSec)
+      .sort((a, b) => Number(a.ts) - Number(b.ts))[0];
+    if (upcoming) {
+      return {
+        title: upcoming.title || null,
+        minutes: Math.max(0, (Number(upcoming.ts) - nowSec) / 60),
+      };
+    }
+    if (cal.next_high_ts == null && cal.next_high_minutes != null && Number(cal.next_high_minutes) > 0) {
+      return { title: cal.next_high_title || null, minutes: Number(cal.next_high_minutes) };
+    }
+    return { title: null, minutes: null };
+  }
+
   const emptyCardHtml = () =>
     STATE.error
       ? `<div class="card"><span class="badge dn">${esc(tr("badge_err", "ERROR"))}</span> <span>${esc(STATE.error)}</span> <button type="button" class="btn" data-retry-load="1" style="margin-left:8px;">${esc(tr("retry_btn", "Retry"))}</button></div>`
@@ -155,11 +179,23 @@
     const h4Adx = h4.adx14;
     const etf5 = fl.us_spot_etf_netflow_usd?.["5d"];
     const sopr = oc.sopr;
-    const calSoon = cal.next_high_minutes != null && cal.next_high_minutes <= 1440;
+    const spot = liveSpotPrice(m) || d1.close;
+    const calNext = calNextHigh(cal);
+    const calSoon = calNext.minutes != null && calNext.minutes <= 1440;
+
+    const invPx = g?.anchors?.invalidation?.price;
+    const trimTriggered = !!(
+      g?.verdict === "PROTECTIVE_TRIM" ||
+      g?.layer_a?.protective_trim_triggered ||
+      (invPx != null && d1.close != null && d1.close < invPx)
+    );
 
     let postureCls = "warn";
     let postureKey = "posture_mixed";
-    if ((dist != null && dist < 0 && etf5 != null && etf5 < 0) || calSoon) {
+    if (trimTriggered) {
+      postureCls = "dn";
+      postureKey = "posture_trim";
+    } else if ((dist != null && dist < 0 && etf5 != null && etf5 < 0) || calSoon) {
       postureCls = "dn";
       postureKey = "posture_wait";
     } else if (dist != null && dist > 0 && (etf5 == null || etf5 >= 0) && !calSoon) {
@@ -179,20 +215,37 @@
       ? tpl(sopr < 1 ? "t_sopr_loss" : "t_sopr_gain", "", { sopr: fmtNum(sopr, 3) })
       : "";
     const riskTxt = calSoon
-      ? tpl("t_cal_soon", "", { title: cal.next_high_title || tr("usd_data_fallback", "USD Data"), hrs: (cal.next_high_minutes / 60).toFixed(1) })
+      ? tpl("t_cal_soon", "", { title: calNext.title || tr("usd_data_fallback", "USD Data"), hrs: (calNext.minutes / 60).toFixed(1) })
       : tr("t_cal_ok", "No urgent High-impact US macro release inside 24h.");
 
+    const hasGateSupport = g?.anchors?.support?.price != null;
     const ceilPx = g?.anchors?.resistance?.price || vp.vah;
     const fairPx = vp.poc;
-    const floorPx = g?.anchors?.support?.price || vp.val;
-    const cutPx = g?.anchors?.invalidation?.price;
+    const floorPx = hasGateSupport ? g.anchors.support.price : vp.val;
+    const cutPx = invPx;
+    const low4h = h4.range_20?.low;
 
-    const blKey = postureCls === "dn" ? "bl_1_wait" : postureCls === "up" ? "bl_1_up" : "bl_1_mixed";
-    STATE.blOverview = tpl(blKey, "", {
-      floor: fmtUsd(floorPx, 0),
-      ceil: fmtUsd(ceilPx, 0),
-      etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
-    });
+    if (trimTriggered) {
+      STATE.blOverview = tpl("bl_1_trim", "", {
+        spot: fmtUsd(spot, 0),
+        cut: fmtUsd(cutPx, 0),
+        d1c: fmtUsd(d1.close, 0),
+        floor: fmtUsd(floorPx, 0),
+        low4h: fmtUsd(low4h, 0),
+        etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
+      });
+    } else {
+      const blKey = postureCls === "dn" ? "bl_1_wait" : postureCls === "up" ? "bl_1_up" : "bl_1_mixed";
+      STATE.blOverview = tpl(blKey, "", {
+        spot: fmtUsd(spot, 0),
+        floor: fmtUsd(floorPx, 0),
+        ceil: fmtUsd(ceilPx, 0),
+        etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
+      });
+    }
+
+    const floorLbl = hasGateSupport ? tr("lvl_floor", "Floor (Support)") : tr("lvl_floor_val", "30D Value Floor (VAL)");
+    const cutLbl = trimTriggered ? tr("lvl_cut_broken", "Invalidation · BROKEN") : tr("lvl_cut", "Line in the Sand (Invalidation)");
 
     return `
       <div class="plain-card">
@@ -209,8 +262,8 @@
         <div class="grid-${cutPx ? "4" : "3"}">
           <div class="stat"><div class="k">${esc(tr("lvl_ceil", "Ceiling"))}</div><div class="v dn-txt">${fmtUsd(ceilPx, 0)}</div></div>
           <div class="stat"><div class="k">${esc(tr("lvl_fair", "High-Volume Magnet (POC)"))}</div><div class="v warn-txt">${fmtUsd(fairPx, 0)}</div></div>
-          <div class="stat"><div class="k">${esc(tr("lvl_floor", "Floor (Support)"))}</div><div class="v up-txt">${fmtUsd(floorPx, 0)}</div></div>
-          ${cutPx ? `<div class="stat"><div class="k">${esc(tr("lvl_cut", "Invalidation"))}</div><div class="v dn-txt">${fmtUsd(cutPx, 0)}</div></div>` : ""}
+          <div class="stat"><div class="k">${esc(floorLbl)}</div><div class="v up-txt">${fmtUsd(floorPx, 0)}</div>${!hasGateSupport && low4h ? `<div class="sub">${esc(tr("lvl_4h_low_sub", "4H low:"))} ${fmtUsd(low4h, 0)}</div>` : ""}</div>
+          ${cutPx ? `<div class="stat"><div class="k">${esc(cutLbl)}</div><div class="v dn-txt">${fmtUsd(cutPx, 0)}</div>${trimTriggered ? `<div class="sub">${esc(tr("lvl_reclaim_sub", "Reclaim on 1D close"))}</div>` : ""}</div>` : ""}
         </div>
       </div>
     `;
@@ -263,7 +316,12 @@
       </div>
     `;
     if (g) {
-      const verdictCls = g.verdict === "WAIT" ? "warn" : "up";
+      const verdictCls =
+        g.verdict === "PROTECTIVE_TRIM" || g.verdict === "ABORT" || g.layer_a?.protective_trim_triggered
+          ? "dn"
+          : g.verdict === "WAIT"
+            ? "warn"
+            : "up";
       const gCls = g.layer_g?.status === "CLEAR" ? "up" : "dn";
       const spot = liveSpotPrice(m) || g.live_price;
       const anchorDist = (px) => (spot && px ? fmtSigned(((px / spot) - 1) * 100, 2, "%") : "");
@@ -285,10 +343,11 @@
       `;
     }
 
+    const calNextOv = calNextHigh(cal);
     const calText = cal.status === "UNAVAILABLE"
       ? esc(tr("unavailable", "UNAVAILABLE"))
-      : cal.next_high_title
-        ? `${esc(cal.next_high_title)} (${(Number(cal.next_high_minutes || 0) / 60).toFixed(1)}h)`
+      : calNextOv.title
+        ? `${esc(calNextOv.title)} (${(Number(calNextOv.minutes || 0) / 60).toFixed(1)}h)`
         : esc(tr("no_high_ev", "No High event pending"));
 
     const plainHtml = renderPlainRead(m, g);
