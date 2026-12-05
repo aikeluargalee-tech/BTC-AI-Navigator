@@ -228,27 +228,62 @@
     const floorPx = hasGateSupport ? g.anchors.support.price : vp.val;
     const cutPx = invPx;
     const low4h = h4.range_20?.low;
+    const valBroken = !hasGateSupport && spot != null && vp.val != null && spot < vp.val;
+    const low4hBroken = low4h != null && spot != null && spot < low4h;
+
+    let floorCardPx = floorPx;
+    let floorLbl = tr("lvl_floor", "Floor (Support)");
+    let floorValCls = (spot != null && floorCardPx != null && spot < floorCardPx) ? "dn-txt" : "up-txt";
+    let floorSub = "";
+
+    if (!hasGateSupport) {
+      if (valBroken && low4h != null) {
+        floorCardPx = low4h;
+        floorLbl = low4hBroken ? tr("lvl_floor_4h_broken", "4H Low · BROKEN") : tr("lvl_floor_4h", "4H Low (Active Floor)");
+        floorValCls = low4hBroken ? "dn-txt" : "up-txt";
+        floorSub = `${esc(tr("lvl_val_broken_sub", "30D VAL broken:"))} ${fmtUsd(vp.val, 0)}`;
+      } else if (valBroken) {
+        floorCardPx = vp.val;
+        floorLbl = tr("lvl_floor_val_broken", "30D Value Floor · BROKEN");
+        floorValCls = "dn-txt";
+      } else {
+        floorCardPx = vp.val;
+        floorLbl = tr("lvl_floor_val", "30D Value Floor (VAL)");
+        floorValCls = "up-txt";
+        floorSub = low4h ? `${esc(tr("lvl_4h_low_sub", "4H low:"))} ${fmtUsd(low4h, 0)}` : "";
+      }
+    }
 
     if (trimTriggered) {
-      STATE.blOverview = tpl("bl_1_trim", "", {
-        spot: fmtUsd(spot, 0),
-        cut: fmtUsd(cutPx, 0),
-        d1c: fmtUsd(d1.close, 0),
-        floor: fmtUsd(floorPx, 0),
-        low4h: fmtUsd(low4h, 0),
-        etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
-      });
+      if (valBroken && low4h != null) {
+        STATE.blOverview = tpl("bl_1_trim_below_val", "", {
+          spot: fmtUsd(spot, 0),
+          cut: fmtUsd(cutPx, 0),
+          d1c: fmtUsd(d1.close, 0),
+          val: fmtUsd(vp.val, 0),
+          low4h: fmtUsd(low4h, 0),
+          etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
+        });
+      } else {
+        STATE.blOverview = tpl("bl_1_trim", "", {
+          spot: fmtUsd(spot, 0),
+          cut: fmtUsd(cutPx, 0),
+          d1c: fmtUsd(d1.close, 0),
+          floor: fmtUsd(floorPx, 0),
+          low4h: fmtUsd(low4h, 0),
+          etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
+        });
+      }
     } else {
       const blKey = postureCls === "dn" ? "bl_1_wait" : postureCls === "up" ? "bl_1_up" : "bl_1_mixed";
       STATE.blOverview = tpl(blKey, "", {
         spot: fmtUsd(spot, 0),
-        floor: fmtUsd(floorPx, 0),
+        floor: fmtUsd(floorCardPx, 0),
         ceil: fmtUsd(ceilPx, 0),
         etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
       });
     }
 
-    const floorLbl = hasGateSupport ? tr("lvl_floor", "Floor (Support)") : tr("lvl_floor_val", "30D Value Floor (VAL)");
     const cutLbl = trimTriggered ? tr("lvl_cut_broken", "Invalidation · BROKEN") : tr("lvl_cut", "Line in the Sand (Invalidation)");
 
     return `
@@ -266,7 +301,7 @@
         <div class="grid-${cutPx ? "4" : "3"}">
           <div class="stat"><div class="k">${esc(tr("lvl_ceil", "Ceiling"))}</div><div class="v dn-txt">${fmtUsd(ceilPx, 0)}</div></div>
           <div class="stat"><div class="k">${esc(tr("lvl_fair", "High-Volume Magnet (POC)"))}</div><div class="v warn-txt">${fmtUsd(fairPx, 0)}</div></div>
-          <div class="stat"><div class="k">${esc(floorLbl)}</div><div class="v up-txt">${fmtUsd(floorPx, 0)}</div>${!hasGateSupport && low4h ? `<div class="sub">${esc(tr("lvl_4h_low_sub", "4H low:"))} ${fmtUsd(low4h, 0)}</div>` : ""}</div>
+          <div class="stat"><div class="k">${esc(floorLbl)}</div><div class="v ${floorValCls}">${fmtUsd(floorCardPx, 0)}</div>${floorSub ? `<div class="sub">${floorSub}</div>` : ""}</div>
           ${cutPx ? `<div class="stat"><div class="k">${esc(cutLbl)}</div><div class="v dn-txt">${fmtUsd(cutPx, 0)}</div>${trimTriggered ? `<div class="sub">${esc(tr("lvl_reclaim_sub", "Reclaim on 1D close"))}</div>` : ""}</div>` : ""}
         </div>
       </div>
