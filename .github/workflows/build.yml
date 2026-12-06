@@ -25,6 +25,7 @@ jobs:
       - name: Collect live BTC feeds, compute indicators, compose pack
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          KOTE_API_KEY: ${{ secrets.KOTE_API_KEY }}
         run: python run.py
 
       - name: Verify honesty & integrity rules

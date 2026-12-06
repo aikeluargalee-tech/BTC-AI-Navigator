@@ -919,7 +919,67 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         if not alg_fresh:
             sopr_ts = None
 
-    s4_lines.append("- Exchange netflow: UNAVAILABLE — paid on-chain tier only (not estimated from price)")
+    # Kote Charts on-chain metrics (live extras["kote"] first, SQLite onchain fallback for --rebuild, 72h freshness guard)
+    kote_ex = extras.get("kote") or {}
+
+    def _load_kote_val(ex_key, tbl, db_metric):
+        v = kote_ex.get(ex_key)
+        ts_v = kote_ex.get(f"{ex_key}_ts") or kote_ex.get("ts")
+        if v is None or not ts_v:
+            rows = S.series(con, tbl, "metric" if tbl == "onchain" else "series_id", db_metric, "value", limit=1)
+            if rows:
+                ts_v, v = int(rows[-1][0]), rows[-1][1]
+        if v is not None and ts_v and int(ts_v) <= now_ts + 300 and (now_ts - int(ts_v)) <= 72 * 3600:
+            return float(v), int(ts_v)
+        return None, None
+
+    ex_net_btc, ex_net_ts = _load_kote_val("exNetBtc", "onchain", "KoteExNetBtc")
+    whale_to_ex, whale_to_ex_ts = _load_kote_val("whaleToExBtc", "onchain", "KoteWhaleToExBtc")
+    whale_ratio, whale_ratio_ts = _load_kote_val("whaleRatio", "onchain", "KoteWhaleRatio")
+    kote_nupl, kote_nupl_ts = _load_kote_val("nupl", "onchain", "KoteNUPL")
+    supply_profit_pct, supply_profit_ts = _load_kote_val("profitPct", "onchain", "KoteSupplyProfitPct")
+    rp_2y_usd, rp_2y_ts = _load_kote_val("rp2yUsd", "onchain", "KoteRP2YUsd")
+    kote_daily_stamps = [t for t in (ex_net_ts, whale_to_ex_ts, whale_ratio_ts, kote_nupl_ts, supply_profit_ts, rp_2y_ts) if t]
+    kote_daily_ts = max(kote_daily_stamps) if kote_daily_stamps else None
+
+    if ex_net_btc is not None:
+        s4_lines.append(f"- Exchange netflow (Kote Charts closed UTC, as of {ymd(ex_net_ts)}): {fmt_signed(ex_net_btc, 2, ' BTC')}")
+        gaps_list = [g for g in gaps_list if g != "exchange_netflow"]
+    else:
+        s4_lines.append("- Exchange netflow: UNAVAILABLE — Kote Charts exchange-netflow missing or stale (>72h)")
+
+    w_parts = []
+    if whale_to_ex is not None:
+        w_parts.append(f"Whale→Exchange {whale_to_ex:,.2f} BTC ({ymd(whale_to_ex_ts)})")
+    if whale_ratio is not None:
+        w_parts.append(f"Whale Ratio {whale_ratio:.3f} ({ymd(whale_ratio_ts)})")
+    if w_parts:
+        s4_lines.append("- Exchange whale flow (Kote Charts closed UTC): " + " · ".join(w_parts))
+    else:
+        s4_lines.append("- Exchange whale flow (Kote Charts): UNAVAILABLE — whale-to-exchange / whale-ratio missing or stale (>72h)")
+
+    v_parts = []
+    if kote_nupl is not None:
+        v_parts.append(f"NUPL {kote_nupl:.3f} ({ymd(kote_nupl_ts)})")
+    if supply_profit_pct is not None:
+        v_parts.append(f"Supply in Profit {supply_profit_pct:.1f}% ({ymd(supply_profit_ts)})")
+    if rp_2y_usd is not None:
+        v_parts.append(f"2Y Realized Price ${rp_2y_usd:,.0f} ({ymd(rp_2y_ts)})")
+    if v_parts:
+        s4_lines.append("- Holder valuation (Kote Charts closed UTC): " + " · ".join(v_parts))
+    else:
+        s4_lines.append("- Holder valuation (Kote Charts NUPL / Profit% / 2Y RP): UNAVAILABLE — Kote feeds missing or stale (>72h)")
+
+    for gap_name, gap_val in (
+        ("whale_to_exchange_btc", whale_to_ex),
+        ("exchange_whale_ratio", whale_ratio),
+        ("nupl", kote_nupl),
+        ("supply_in_profit_pct", supply_profit_pct),
+        ("rp_2y_usd", rp_2y_usd),
+    ):
+        if gap_val is None and gap_name not in gaps_list:
+            gaps_list.append(gap_name)
+
     if cm_mvrv:
         s4_lines.append(f"- History in store: {len(cm_mvrv)} daily rows (CoinMetrics settles ~T-1 day)")
 
@@ -952,7 +1012,15 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "lth_sopr": _num(alg_vals.get("lth_sopr"), 4),
         "sopr_source": "algoros" if sopr_fresh else None,
         "sopr_ts": int(sopr_ts) if alg_fresh and sopr_ts else None,
-        "exchange_netflow": None,
+        "exchange_netflow": _num(ex_net_btc, 2),
+        "exchange_netflow_source": "kote" if ex_net_btc is not None else None,
+        "exchange_netflow_ts": ex_net_ts,
+        "whale_to_exchange_btc": _num(whale_to_ex, 2),
+        "exchange_whale_ratio": _num(whale_ratio, 4),
+        "nupl": _num(kote_nupl, 4),
+        "supply_in_profit_pct": _num(supply_profit_pct, 2),
+        "rp_2y_usd": _num(rp_2y_usd, 2),
+        "kote_daily_ts": kote_daily_ts,
     }
 
     # ------------------------------------------------------------ 5. CAPITAL FLOWS
@@ -1092,6 +1160,32 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     else:
         s6_lines.append("- Crypto Fear & Greed Index: UNAVAILABLE — Alternative.me feed missing or stale (>72h)")
 
+    # Kote Charts cycle overlay (Power-Law deviation% + BTC/Gold 52w Z-score)
+    power_law_gap_pct, pl_ts = _load_kote_val("deviationPct", "macro", "KotePowerLawGapPct")
+    btc_gold_z52, gold_ts = _load_kote_val("btcGoldZ52", "macro", "KoteBtcGoldZ52")
+    cycle_stamps = [t for t in (pl_ts, gold_ts) if t]
+    cycle_ts = max(cycle_stamps) if cycle_stamps else None
+    cycle_has = power_law_gap_pct is not None or btc_gold_z52 is not None
+    if cycle_has:
+        c_parts = []
+        if power_law_gap_pct is not None:
+            c_parts.append(f"Power-Law Gap {fmt_signed(power_law_gap_pct, 2, '%')}")
+        if btc_gold_z52 is not None:
+            c_parts.append(f"BTC/Gold Z52 {fmt_signed(btc_gold_z52, 2)}")
+        s6_lines.append(f"- Power-Law Cycle & BTC/Gold Z52 (Kote Charts daily, as of {ymd(cycle_ts)}): " + " · ".join(c_parts))
+    else:
+        s6_lines.append("- Power-Law Cycle & BTC/Gold Z52: UNAVAILABLE — Kote Charts cycle feed missing or stale (>72h)")
+
+    for gap_name, gap_val in (("power_law_gap_pct", power_law_gap_pct), ("btc_gold_z52", btc_gold_z52)):
+        if gap_val is None and gap_name not in gaps_list:
+            gaps_list.append(gap_name)
+
+    if sopr_fresh and ex_net_btc is not None:
+        if not any(g in gaps_list for g in ("whale_to_exchange_btc", "exchange_whale_ratio", "nupl", "supply_in_profit_pct", "rp_2y_usd", "power_law_gap_pct", "btc_gold_z52")):
+            flags[2] = "SOPR suite uses Algoros single-ledger daily node; exchange netflow and Kote cycle/on-chain metrics use Kote Charts (independent closed-UTC-day ledger)"
+        else:
+            flags[2] = "SOPR suite uses Algoros single-ledger daily node; exchange netflow uses Kote Charts — partial/missing metrics remain declared in gaps"
+
     s6_stamp = max(macro_stamps) if macro_stamps else 0
     st6, ah6 = _section_status("macro", s6_stamp, bool(macro_stamps), now_ts)
     sections_meta.append({"id": "macro", "title": "6 MACRO · Yahoo + FRED", "stamp": s6_stamp, "age_h": ah6, "status": st6})
@@ -1108,6 +1202,10 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "usd_calendar": m_usd_cal,
         "catalyst_schedule": m_cat_sched,
         "fear_greed": m_fear_greed,
+        "power_law_gap_pct": _num(power_law_gap_pct, 2),
+        "btc_gold_z52": _num(btc_gold_z52, 2),
+        "cycle_source": "kote" if cycle_has else None,
+        "cycle_ts": cycle_ts,
     }
 
     # ------------------------------------------------------------ 7. COMPARABILITY
@@ -1115,6 +1213,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "- Closed-bar convention: all technicals, VWAP, Volume Profile, Spot CVD, and pivot highs/lows use CLOSED UTC bars only; live tickers and L2 books are same-session snapshots.",
         "- Order book vs liquidations: Section 2 L2 depth reflects visible resting exchange orders; Section 3 liquidation clusters are CoinMarketCap model ESTIMATES — never conflate them.",
         "- On-chain price vs venue spot: CoinMetrics daily series settles ~T-1 day; never treat CoinMetrics vs live spot as a venue premium.",
+        "- On-chain ledger separation: CoinMetrics, Algoros, and Kote Charts (kotecharts.com, non-commercial attribution) are independent indexers with distinct cohort rules — never blend thresholds across vendors.",
         "- Macro dates: Yahoo Finance reflects latest/current US market session (provisional while market is open); FRED DFII10 (real yield) carries FRED's natural 1-2 business-day publication lag.",
     ]
     md_sections.append(("## 7 COMPARABILITY & METHODOLOGY", s7_lines))
@@ -1189,11 +1288,20 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     oldest_ts = min(valid_stamps) if valid_stamps else now_ts
     built_str = dual(now_ts)
 
+    kote_src_stamps = [t for t in (kote_daily_ts, cycle_ts) if t]
+    kote_src_ts = max(kote_src_stamps) if kote_src_stamps else 0
+    kote_missing_any = any(v is None for v in (ex_net_btc, whale_to_ex, whale_ratio, kote_nupl, supply_profit_pct, rp_2y_usd, power_law_gap_pct, btc_gold_z52))
+    kote_src_token = (
+        f"kote {dual(kote_src_ts)} {'PARTIAL' if kote_missing_any else 'OK'}"
+        if kote_src_ts
+        else "kote UNAVAILABLE — key missing or feed stale"
+    )
+
     header = [
         f"# PACK {int(pack_no)} · built {built_str} · {PACK_VERSION} · {'COMPLETE' if all_ok else 'PARTIAL'}",
         "",
         "## SOURCES",
-        "- " + " · ".join(f"{s['id']} {dual(s['stamp'])} {s['status']}" for s in sections_meta),
+        "- " + " · ".join(f"{s['id']} {dual(s['stamp'])} {s['status']}" for s in sections_meta) + f" · {kote_src_token}",
         "",
         "## FLAGS",
         *[f"- {f}" for f in flags],

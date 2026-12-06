@@ -5,13 +5,14 @@ Closed UTC bars only for all klines; no forming candles enter indicators.
 """
 import calendar
 import json
+import math
 import os
 import re
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 UA = {"User-Agent": "Mozilla/5.0 (BTC-AI-Navigator/1.0)"}
 TIMEOUT = 25
@@ -976,3 +977,177 @@ def fear_greed(con):
         )
     except Exception as e:
         return CollectResult("fear-greed", False, note=f"{type(e).__name__}: {e}")
+
+
+# (chart_id, is_snapshot, [(json_field, extra_key, store_table, db_metric), ...])
+KOTE_CHARTS = [
+    ("exchange-netflow", False, [("exNetBtc", "exNetBtc", "onchain", "KoteExNetBtc")]),
+    ("whale-to-exchange", False, [("whaleToExBtc", "whaleToExBtc", "onchain", "KoteWhaleToExBtc")]),
+    ("exchange-whale-ratio", False, [("whaleRatio", "whaleRatio", "onchain", "KoteWhaleRatio")]),
+    ("nupl", False, [("nupl", "nupl", "onchain", "KoteNUPL")]),
+    ("supply-in-profit", True, [("profitPct", "profitPct", "onchain", "KoteSupplyProfitPct")]),
+    ("realized-price-by-age", False, [("rp2yUsd", "rp2yUsd", "onchain", "KoteRP2YUsd")]),
+    ("power-law-cycle", False, [
+        ("deviationPct", "deviationPct", "macro", "KotePowerLawGapPct"),
+        ("btcGoldZ52", "btcGoldZ52", "macro", "KoteBtcGoldZ52"),
+    ]),
+]
+
+
+def _parse_kote_ts(raw_ts, now_s=None):
+    """Parse Kote UTC date ('YYYY-MM-DD') or ISO timestamp to epoch int, rejecting future stamps."""
+    if not raw_ts:
+        return None
+    now_s = int(now_s if now_s is not None else time.time())
+    s = str(raw_ts).strip()
+    try:
+        if len(s) == 10 and s[4] == "-" and s[7] == "-":
+            ts = int(calendar.timegm(time.strptime(s, "%Y-%m-%d")))
+        else:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            ts = int(dt.astimezone(timezone.utc).timestamp())
+        return ts if ts <= now_s + 300 else None
+    except Exception:
+        return None
+
+
+def _extract_kote_latest(payload, field_keys, now_s=None):
+    """Extract latest closed non-null numeric fields from a Kote Charts series or snapshot payload."""
+    now_s = int(now_s if now_s is not None else time.time())
+    if not isinstance(payload, dict) or payload.get("success") is False:
+        return {}
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    if not isinstance(data, dict):
+        return {}
+
+    out = {}
+    series = data.get("series")
+    if isinstance(series, list):
+        for pt in reversed(series):
+            if not isinstance(pt, dict) or pt.get("partial") is True:
+                continue
+            ts = _parse_kote_ts(pt.get("t") or pt.get("date") or pt.get("timestamp"), now_s=now_s)
+            if ts is None:
+                continue
+            for fk in field_keys:
+                if fk in out:
+                    continue
+                val = pt.get(fk)
+                if val is None or isinstance(val, bool):
+                    continue
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(fv):
+                    out[fk] = (fv, ts)
+            if len(out) == len(field_keys):
+                break
+        return out
+
+    # Snapshot shape (e.g., supply-in-profit) or items list
+    snap_candidates = [data]
+    for sub_k in ("snapshot", "latest"):
+        if isinstance(data.get(sub_k), dict):
+            snap_candidates.insert(0, data[sub_k])
+    if isinstance(data.get("items"), list) and data["items"] and isinstance(data["items"][-1], dict):
+        snap_candidates.insert(0, data["items"][-1])
+
+    fallback_ts = (
+        _parse_kote_ts(data.get("completeThrough"), now_s=now_s)
+        or _parse_kote_ts(data.get("lastT"), now_s=now_s)
+        or _parse_kote_ts(data.get("asOf"), now_s=now_s)
+    )
+    for cand in snap_candidates:
+        ts = _parse_kote_ts(cand.get("t") or cand.get("date") or cand.get("asOf") or cand.get("lastT"), now_s=now_s) or fallback_ts
+        if ts is None:
+            continue
+        for fk in field_keys:
+            if fk in out:
+                continue
+            val = cand.get(fk)
+            if val is None or isinstance(val, bool):
+                continue
+            try:
+                fv = float(val)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(fv):
+                out[fk] = (fv, ts)
+    return out
+
+
+def kote_onchain(con):
+    """Kote Charts on-chain & cycle metrics (requires free KOTE_API_KEY secret; graceful None when absent/error)."""
+    from store import put_macro, put_onchain
+
+    key = os.getenv("KOTE_API_KEY", "").strip()
+    if not key:
+        return CollectResult("kote", False, note="no KOTE_API_KEY set — Kote Charts fields unavailable")
+
+    now_s = int(time.time())
+    from_day = (datetime.fromtimestamp(now_s, tz=timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
+    headers = {"X-API-Key": key, "User-Agent": UA["User-Agent"]}
+
+    extra = {}
+    notes = []
+    stamp = 0
+    onchain_stamps = []
+    cycle_stamps = []
+
+    for idx, (chart_id, is_snapshot, mappings) in enumerate(KOTE_CHARTS):
+        if idx > 0:
+            time.sleep(0.4)  # Stay well below Kote's 3 req/s rate limit
+        url = f"https://kotecharts.com/api/v1/public/charts/{chart_id}"
+        if not is_snapshot:
+            url += f"?from={from_day}&granularity=day"
+
+        payload = None
+        for attempt in range(2):
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    payload = json.loads(r.read().decode("utf-8", "replace"))
+                break
+            except urllib.error.HTTPError as e:
+                if e.code == 429 and attempt == 0:
+                    retry_after = float(e.headers.get("Retry-After") or 1.2)
+                    time.sleep(min(max(retry_after, 0.5), 5.0))
+                    continue
+                notes.append(f"{chart_id}: HTTP {e.code}")
+                break
+            except Exception as e:
+                notes.append(f"{chart_id}: {type(e).__name__}")
+                break
+
+        if not payload:
+            continue
+
+        extracted = _extract_kote_latest(payload, [m[0] for m in mappings], now_s=now_s)
+        for fk, ex_k, tbl, db_metric in mappings:
+            if fk not in extracted:
+                notes.append(f"{chart_id}.{fk}: empty")
+                continue
+            val, ts = extracted[fk]
+            day_ts = (ts // 86400) * 86400
+            if tbl == "onchain":
+                put_onchain(con, db_metric, [(day_ts, val)])
+                onchain_stamps.append(ts)
+            else:
+                put_macro(con, db_metric, [(day_ts, val)])
+                cycle_stamps.append(ts)
+            extra[ex_k] = val
+            extra[f"{ex_k}_ts"] = ts
+            stamp = max(stamp, ts)
+
+    if extra.get("exNetBtc_ts"):
+        extra["exchange_netflow_ts"] = extra["exNetBtc_ts"]
+    if onchain_stamps:
+        extra["kote_daily_ts"] = max(onchain_stamps)
+    if cycle_stamps:
+        extra["cycle_ts"] = max(cycle_stamps)
+
+    found = sum(1 for _, _, maps in KOTE_CHARTS for _, ex_k, _, _ in maps if ex_k in extra)
+    return CollectResult("kote", found > 0, stamp, found, note="; ".join(notes), extra=extra)

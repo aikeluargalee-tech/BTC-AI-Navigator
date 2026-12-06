@@ -185,19 +185,41 @@ def test_standard_data_feed_exports():
     for domain in ("structure", "spot_flow", "derivs", "onchain", "flows", "macro"):
         assert domain in metrics and isinstance(metrics[domain], dict), f"Missing domain in metrics.json: {domain}"
 
-    assert metrics["onchain"]["exchange_netflow"] is None, "onchain.exchange_netflow must remain null (UNAVAILABLE)"
     assert "coinmetrics_ts" in metrics["onchain"], "Missing coinmetrics_ts key in onchain"
     assert "algoros_ts" in metrics["onchain"], "Missing algoros_ts key in onchain"
     assert "sth_realized_price_usd" in metrics["onchain"], "Missing sth_realized_price_usd key in onchain"
     assert "mvrv_z_score" in metrics["onchain"], "Missing mvrv_z_score key in onchain"
-    sopr = metrics["onchain"].get("sopr")
+    for kote_key in (
+        "exchange_netflow_source",
+        "exchange_netflow_ts",
+        "whale_to_exchange_btc",
+        "exchange_whale_ratio",
+        "nupl",
+        "supply_in_profit_pct",
+        "rp_2y_usd",
+        "kote_daily_ts",
+    ):
+        assert kote_key in metrics["onchain"], f"Missing {kote_key} key in onchain"
+
     gaps = metrics.get("gaps") or []
+    ex_net = metrics["onchain"].get("exchange_netflow")
+    if ex_net is None:
+        assert "exchange_netflow" in gaps, "When onchain.exchange_netflow is null, 'exchange_netflow' must be in gaps"
+    else:
+        assert isinstance(ex_net, (int, float)), f"Invalid onchain.exchange_netflow: {ex_net}"
+        assert metrics["onchain"].get("exchange_netflow_source") == "kote", "Expected exchange_netflow_source='kote'"
+        assert "exchange_netflow" not in gaps, "When onchain.exchange_netflow is populated, it should not remain in gaps"
+
+    sopr = metrics["onchain"].get("sopr")
     if sopr is None:
         assert "sopr" in gaps, "When onchain.sopr is null, 'sopr' must be declared in gaps"
     else:
         assert isinstance(sopr, (int, float)) and 0.1 <= sopr <= 10.0, f"Invalid onchain.sopr: {sopr}"
         assert metrics["onchain"].get("sopr_source") == "algoros", "Expected sopr_source='algoros'"
         assert "sopr" not in gaps, "When onchain.sopr is populated, 'sopr' should not remain in gaps"
+
+    for macro_kote_key in ("power_law_gap_pct", "btc_gold_z52", "cycle_source", "cycle_ts"):
+        assert macro_kote_key in metrics["macro"], f"Missing {macro_kote_key} key in macro"
 
     etf = metrics["flows"].get("us_spot_etf_netflow_usd") or {}
     assert etf.get("source") == "cmc", f"Expected ETF source='cmc', got {etf.get('source')}"
@@ -448,6 +470,40 @@ def test_okx_l2_uses_books_full():
     """OKX L2 order-book collector must query books-full?sz=5000 before books?sz=400 fallback."""
     src = (ROOT / "sources.py").read_text(encoding="utf-8")
     assert "market/books-full?instId=BTC-USDT&sz=5000" in src, "OKX L2 collector must use books-full?sz=5000"
+
+
+def test_kote_payload_extractor():
+    """Kote payload extractor must handle closed series (skipping partial/null), snapshots, and errors."""
+    import sources as _sources
+
+    now_s = 1796515200  # 2026-12-06T00:00:00Z
+    series_payload = {
+        "success": True,
+        "data": {
+            "chart": "exchange-netflow",
+            "series": [
+                {"t": "2026-12-04", "exNetBtc": -1450.25},
+                {"t": "2026-12-05", "exNetBtc": None},
+                {"t": "2026-12-06", "exNetBtc": 999.0, "partial": True},
+            ],
+        },
+    }
+    res_s = _sources._extract_kote_latest(series_payload, ["exNetBtc"], now_s=now_s)
+    assert res_s["exNetBtc"][0] == -1450.25, f"Expected last closed non-null -1450.25, got {res_s}"
+
+    snap_payload = {
+        "success": True,
+        "data": {
+            "chart": "supply-in-profit",
+            "asOf": "2026-12-05T23:55:00Z",
+            "profitPct": 58.42,
+        },
+    }
+    res_snap = _sources._extract_kote_latest(snap_payload, ["profitPct"], now_s=now_s)
+    assert res_snap["profitPct"][0] == 58.42, f"Expected snapshot profitPct 58.42, got {res_snap}"
+
+    assert _sources._extract_kote_latest({"success": False}, ["exNetBtc"], now_s=now_s) == {}
+    assert _sources._extract_kote_latest(None, ["exNetBtc"], now_s=now_s) == {}
 
 
 if __name__ == "__main__":
