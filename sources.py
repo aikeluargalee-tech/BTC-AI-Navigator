@@ -235,15 +235,29 @@ def order_books(con):
     except Exception as e:
         notes.append(f"coinbase: {type(e).__name__}")
 
-    # OKX L2 (top 400 levels so +-2% is well covered)
+    # OKX L2 (books-full up to 5000 levels so +-2% depth & +-3% walls are fully covered; fallback to books?sz=400)
     try:
-        d = _get("https://www.okx.com/api/v5/market/books?instId=BTC-USDT&sz=400")
-        row = (d.get("data") or [{}])[0]
-        bids = [(float(x[0]), float(x[1])) for x in row.get("bids", [])]
-        asks = [(float(x[0]), float(x[1])) for x in row.get("asks", [])]
-        m = _book_metrics(bids, asks)
-        if m:
-            per_venue["okx"] = m
+        row = None
+        for okx_url in (
+            "https://www.okx.com/api/v5/market/books-full?instId=BTC-USDT&sz=5000",
+            "https://www.okx.com/api/v5/market/books?instId=BTC-USDT&sz=400",
+        ):
+            try:
+                d = _get(okx_url)
+                cand = (d.get("data") or [{}])[0]
+                if cand.get("bids") and cand.get("asks"):
+                    row = cand
+                    break
+            except Exception:
+                continue
+        if row:
+            bids = [(float(x[0]), float(x[1])) for x in row.get("bids", [])]
+            asks = [(float(x[0]), float(x[1])) for x in row.get("asks", [])]
+            m = _book_metrics(bids, asks)
+            if m:
+                per_venue["okx"] = m
+        else:
+            notes.append("okx: empty")
     except Exception as e:
         notes.append(f"okx: {type(e).__name__}")
 
@@ -294,6 +308,17 @@ def order_books(con):
 
 
 # ---------------------------------------------------------------- 3. DERIVATIVES (OKX + Deribit + CMC)
+
+def _filter_closed_okx_perp_taker(raw_rows, now_s):
+    """Filter OKX 1D perp taker rows to strictly closed 24h bars (OKX 1D bars start at 16:00 UTC / 00:00 UTC+8)."""
+    out = []
+    for r in reversed(raw_rows or []):
+        ts_s = _ms(r[0])
+        if ts_s + 86400 > now_s:
+            continue
+        out.append((ts_s, float(r[1]), float(r[2])))
+    return out
+
 
 def okx_derivs(con):
     """OKX funding (+100 historical 8h samples), OI (+4H history), perp basis, perp taker flow, top-trader L/S."""
@@ -370,14 +395,13 @@ def okx_derivs(con):
     # Perp taker volume (1D, unit=0 -> BTC) -> Perp CVD 7D / 30D
     try:
         tv = _get("https://www.okx.com/api/v5/rubik/stat/taker-volume-contract?instId=BTC-USDT-SWAP&period=1D&unit=0&limit=35")["data"]
-        # [ts_ms, sell_btc, buy_btc], newest first; drop current unfinished UTC day
-        today_utc = (now_s // 86400) * 86400
-        tv_rows = []
-        for r in reversed(tv):
-            ts_s = _ms(r[0])
-            if ts_s >= today_utc:
-                continue
-            tv_rows.append((ts_s, float(r[1]), float(r[2])))
+        # [ts_ms, sell_btc, buy_btc], newest first; drop any bar whose 24h window has not closed yet
+        tv_rows = _filter_closed_okx_perp_taker(tv, now_s)
+        con.execute(
+            "DELETE FROM perp_taker WHERE venue='okx' AND symbol='BTC-USDT-SWAP' AND interval='1D' AND ts + 86400 > ?",
+            (now_s,),
+        )
+        con.commit()
         if tv_rows:
             put_perp_taker(con, "okx", "BTC-USDT-SWAP", "1D", tv_rows)
     except Exception as e:
@@ -528,6 +552,20 @@ def deribit_derivs(con):
     return CollectResult("deribit-derivs", bool(extra), now_s, len(extra), note="; ".join(notes), extra=extra)
 
 
+def _parse_cmc_funding_avg_pct(payload):
+    """Parse CMC market-wide 8h average funding rate in percent from current or legacy schema."""
+    data = (payload or {}).get("data") or {}
+    val = None
+    if data.get("avgFundingRate") is not None:
+        # CMC v3 overall endpoint returns a decimal rate (e.g. 0.00001404 -> 0.001404%)
+        val = float(data["avgFundingRate"]) * 100.0
+    elif (data.get("current") or {}).get("value") is not None:
+        val = float(data["current"]["value"])
+    if val is not None and -1.0 <= val <= 1.0:
+        return val
+    return None
+
+
 def cmc_derivs_and_etf(con):
     """CoinMarketCap public endpoints: US Spot BTC ETF netflow (1D/5D/20D), estimated 24h liquidations & map levels."""
     from store import put_etf_flows
@@ -566,9 +604,9 @@ def cmc_derivs_and_etf(con):
     # Market-wide average funding rate
     try:
         fr = _get("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/funding-rate/overall?marketCapRange.min=50000000")
-        cur = ((fr.get("data") or {}).get("current") or {}).get("value")
-        if cur is not None:
-            extra["cmc_funding_avg_pct"] = float(cur)
+        cur_pct = _parse_cmc_funding_avg_pct(fr)
+        if cur_pct is not None:
+            extra["cmc_funding_avg_pct"] = cur_pct
     except Exception as e:
         notes.append(f"funding-avg: {type(e).__name__}")
 
@@ -872,6 +910,7 @@ def usd_calendar(con):
     all_raw = []
     errors = []
     primary_ok = False
+    nextweek_ok = False
     for idx, url in enumerate(FF_CALENDAR_URLS):
         try:
             data = _get(url, timeout=15)
@@ -879,6 +918,8 @@ def usd_calendar(con):
                 all_raw.extend(data)
                 if idx == 0:
                     primary_ok = True
+                else:
+                    nextweek_ok = True
             elif idx == 0:
                 errors.append("thisweek: invalid JSON")
         except urllib.error.HTTPError as e:
@@ -891,7 +932,7 @@ def usd_calendar(con):
         return CollectResult("usd-calendar", False, note="; ".join(errors) or "calendar unavailable")
 
     events = _parse_ff_calendar_events(all_raw)
-    payload = {"fetched_ts": now_s, "events": events}
+    payload = {"fetched_ts": now_s, "events": events, "nextweek_ok": nextweek_ok}
     con.execute("INSERT OR REPLACE INTO meta_kv VALUES ('usd_calendar', ?)", (json.dumps(payload, ensure_ascii=False),))
     con.commit()
     return CollectResult(

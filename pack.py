@@ -180,19 +180,26 @@ def _load_usd_calendar(con, extras, now_ts):
     future_high = [e for e in events if e.get("ts", 0) >= now_ts and e.get("impact") == "High"]
     nxt = future_high[0] if future_high else None
     nxt_mins = round((nxt["ts"] - now_ts) / 60.0, 1) if nxt else None
-    status = "OK" if live_hit else "CARRIED"
-    if nxt:
-        line = (
-            f"- USD Macro Calendar (ForexFactory, {status}): next High: {nxt['title']} "
-            f"({nxt['utc']}, in {nxt_mins / 60.0:.1f}h) · upcoming High/Med: {len(upcoming)}"
-        )
+    rollover = (not upcoming) and bool(events) and (payload.get("nextweek_ok") is False)
+    if rollover:
+        status = "WEEKEND_ROLLOVER"
+        reason = "ending week complete; ForexFactory nextweek feed unavailable (404)"
+        line = f"- USD Macro Calendar (ForexFactory, {status}): {reason}"
     else:
-        line = f"- USD Macro Calendar (ForexFactory, {status}): no upcoming High event · upcoming High/Med: {len(upcoming)}"
+        status = "OK" if live_hit else "CARRIED"
+        reason = None
+        if nxt:
+            line = (
+                f"- USD Macro Calendar (ForexFactory, {status}): next High: {nxt['title']} "
+                f"({nxt['utc']}, in {nxt_mins / 60.0:.1f}h) · upcoming High/Med: {len(upcoming)}"
+            )
+        else:
+            line = f"- USD Macro Calendar (ForexFactory, {status}): no upcoming High event · upcoming High/Med: {len(upcoming)}"
     return {
         "status": status,
         "fetched_ts": fetched_ts,
         "source": "ForexFactory",
-        "reason": None,
+        "reason": reason,
         "next_high_ts": nxt["ts"] if nxt else None,
         "next_high_title": nxt["title"] if nxt else None,
         "next_high_minutes": nxt_mins,
@@ -517,6 +524,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     prem_usd = None
     cb_24h_avg = None
     cb_7d_avg = None
+    cb_24h_n = 0
+    cb_7d_n = 0
     if prices:
         vals = list(prices.values())
         spread_pct = (max(vals) - min(vals)) / min(vals) * 100.0 if min(vals) > 0 else 0.0
@@ -529,17 +538,32 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             prem_usd = prices["coinbase"] - prices[ref_k]
             cb_prem_bps = (prem_usd / prices[ref_k]) * 10000.0 if prices[ref_k] else 0.0
             s2_lines.append(f"- Coinbase premium (Coinbase USD vs {ref_k} USDT, live): {fmt_signed(prem_usd, 2, ' USD')} ({fmt_signed(cb_prem_bps, 2, ' bps')})")
-            # Rolling 24H / 7D Coinbase premium average from stored hourly snapshots
+            # Rolling 24H / 7D Coinbase premium average (hourly-bucketed so clustered runs do not double-weight)
             snaps_7d = S.get_snapshots(con, now_ts - 7 * 86400)
-            p24 = [d["cb_prem_bps"] for t, d in snaps_7d if t >= now_ts - 86400 and d.get("cb_prem_bps") is not None]
-            p7d = [d["cb_prem_bps"] for _, d in snaps_7d if d.get("cb_prem_bps") is not None]
-            if len(p24) >= 6:
-                cb_24h_avg = sum(p24) / len(p24)
-                roll_parts = [f"24H avg {fmt_signed(cb_24h_avg, 2, ' bps')} ({len(p24)} snaps)"]
-                if len(p7d) >= 48:
-                    cb_7d_avg = sum(p7d) / len(p7d)
-                    roll_parts.append(f"7D avg {fmt_signed(cb_7d_avg, 2, ' bps')} ({len(p7d)} snaps)")
-                s2_lines.append("- Coinbase premium rolling (DERIVED from stored hourly snapshots): " + " · ".join(roll_parts))
+            hourly_7d = {}
+            hourly_24h = {}
+            for t, d in snaps_7d:
+                v = d.get("cb_prem_bps")
+                if v is None or t > now_ts:
+                    continue
+                hk = int(t) // 3600
+                hourly_7d[hk] = float(v)
+                if t >= now_ts - 86400:
+                    hourly_24h[hk] = float(v)
+            cur_hk = int(now_ts) // 3600
+            hourly_7d[cur_hk] = float(cb_prem_bps)
+            hourly_24h[cur_hk] = float(cb_prem_bps)
+            cb_24h_n = len(hourly_24h)
+            cb_7d_n = len(hourly_7d)
+            roll_parts = []
+            if cb_24h_n >= 4:
+                cb_24h_avg = sum(hourly_24h.values()) / cb_24h_n
+                roll_parts.append(f"24H avg {fmt_signed(cb_24h_avg, 2, ' bps')} ({cb_24h_n}h snaps)")
+            if cb_7d_n >= 24:
+                cb_7d_avg = sum(hourly_7d.values()) / cb_7d_n
+                roll_parts.append(f"7D avg {fmt_signed(cb_7d_avg, 2, ' bps')} ({cb_7d_n}h snaps)")
+            if roll_parts:
+                s2_lines.append("- Coinbase premium rolling (DERIVED hourly-bucketed snapshots): " + " · ".join(roll_parts))
     else:
         s2_lines.append("- Live spot venues: UNAVAILABLE — live ticker fetch did not return prices")
 
@@ -615,6 +639,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "coinbase_premium_bps": _num(cb_prem_bps, 2),
         "coinbase_premium_24h_avg_bps": _num(cb_24h_avg, 2),
         "coinbase_premium_7d_avg_bps": _num(cb_7d_avg, 2),
+        "coinbase_premium_24h_samples": cb_24h_n if prices and cb_prem_bps is not None else 0,
+        "coinbase_premium_7d_samples": cb_7d_n if prices and cb_prem_bps is not None else 0,
         "spot_cvd_btc": {"24h": _num(cvd_24h, 2), "7d": _num(cvd_7d, 2), "30d": _num(cvd_30d, 2)},
         "last_1d_taker_buy_ratio_pct": _num(tbr, 2),
         "last_1d_net_taker_btc": _num(net_1d, 2),
@@ -679,8 +705,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     if b_parts:
         s3_lines.append("- Perp basis: " + " · ".join(b_parts))
 
-    # Perp CVD (OKX 1D closed bars, BTC)
-    pt_rows = S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "1D")
+    # Perp CVD (OKX 1D strictly closed 24h bars, BTC)
+    pt_rows = [r for r in S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "1D") if r[0] + 86400 <= now_ts]
     p7 = p30 = None
     if len(pt_rows) >= 7:
         p7 = sum(b - s for _, s, b in pt_rows[-7:])
@@ -688,7 +714,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         if len(pt_rows) >= 30:
             p30 = sum(b - s for _, s, b in pt_rows[-30:])
             p_parts.append(f"30D {fmt_signed(p30, 0, ' BTC')}")
-        s3_lines.append("- Perp CVD (MEASURED OKX BTC-USDT-SWAP closed UTC days): " + " · ".join(p_parts))
+        s3_lines.append("- Perp CVD (MEASURED OKX BTC-USDT-SWAP closed 1D bars): " + " · ".join(p_parts))
 
     # Top-trader L/S ratio
     if okx_ex.get("top_ls_ratio") is not None:
@@ -816,18 +842,23 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     cm_iss = S.series(con, "onchain", "metric", "IssTotUSD", "value")
     s4_stamp = max((s[-1][0] for s in (cm_price, cm_mvrv, cm_adr, cm_iss) if s), default=0)
 
-    p30 = m30 = rp = rp_mult = a30 = i30 = None
+    p30 = m30 = rp = rp_mult = rp_ts = a30 = i30 = None
     if cm_price:
         p30 = C.pct_change(cm_price, 30)
         s4_lines.append(f"- Price (CoinMetrics 1D, as of {ymd(cm_price[-1][0])}): ${cm_price[-1][1]:,.2f}" + (f" · 30d {fmt_signed(p30, 1, '%')}" if p30 is not None else ""))
     if cm_mvrv:
         m30 = C.pct_change(cm_mvrv, 30)
         s4_lines.append(f"- MVRV (CoinMetrics, as of {ymd(cm_mvrv[-1][0])}): {cm_mvrv[-1][1]:.3f}" + (f" · 30d {fmt_signed(m30, 1, '%')}" if m30 is not None else ""))
-    if cm_price and cm_mvrv and cm_price[-1][0] == cm_mvrv[-1][0] and cm_mvrv[-1][1] > 0:
-        rp = cm_price[-1][1] / cm_mvrv[-1][1]
-        rp_mult = cm_price[-1][1] / rp
-        s4_lines.append(f"- Realised price: ${rp:,.2f} (DERIVED: {ymd(cm_price[-1][0])} CoinMetrics close / MVRV — realised cap itself is not in free tier)")
-        s4_lines.append(f"- Price / derived realised: {rp_mult:.2f}x (same-day basis)")
+    if cm_price and cm_mvrv:
+        price_by_ts = dict(cm_price)
+        mvrv_by_ts = dict(cm_mvrv)
+        common_ts = sorted(set(price_by_ts) & set(mvrv_by_ts))
+        if common_ts and mvrv_by_ts[common_ts[-1]] > 0:
+            rp_ts = common_ts[-1]
+            rp = price_by_ts[rp_ts] / mvrv_by_ts[rp_ts]
+            rp_mult = price_by_ts[rp_ts] / rp
+            s4_lines.append(f"- Realised price: ${rp:,.2f} (DERIVED: {ymd(rp_ts)} CoinMetrics close / MVRV — realised cap itself is not in free tier)")
+            s4_lines.append(f"- Price / derived realised: {rp_mult:.2f}x (same-day {ymd(rp_ts)} basis)")
     if cm_adr:
         a30 = C.pct_change(cm_adr, 30)
         s4_lines.append(f"- Active addresses: {cm_adr[-1][1]:,.0f}" + (f" · 30d {fmt_signed(a30, 1, '%')}" if a30 is not None else ""))
@@ -899,6 +930,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     m_onchain = {
         "ts": int(s4_stamp) if s4_stamp else None,
         "coinmetrics_ts": int(s4_stamp) if s4_stamp else None,
+        "price_ts": int(cm_price[-1][0]) if cm_price else None,
+        "mvrv_ts": int(cm_mvrv[-1][0]) if cm_mvrv else None,
+        "realised_price_ts": int(rp_ts) if rp_ts else None,
         "algoros_ts": int(sopr_ts) if alg_fresh and sopr_ts else None,
         "price_usd": _num(cm_price[-1][1], 2) if cm_price else None,
         "price_30d_pct": _num(p30, 2),

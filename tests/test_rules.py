@@ -341,6 +341,115 @@ def test_swing_levels_7bar_selection():
     assert broken["lower_level"] is None, f"Expected lower_level=None below all lows, got {broken['lower_level']}"
 
 
+def test_okx_perp_taker_closed_bars_only():
+    """OKX 1D perp taker (UTC+8 boundaries) must exclude unclosed bars in both collector and pack.build()."""
+    import pack as _pack
+    import sources as _sources
+    import store as _store
+
+    now_s = 1796522400  # 2026-12-06 02:00:00 UTC
+    # 2026-12-05 16:00:00 UTC (1796486400) closes at 2026-12-06 16:00:00 UTC -> STILL FORMING
+    # 2026-12-04 16:00:00 UTC (1796400000) closed at 2026-12-05 16:00:00 UTC -> CLOSED
+    raw_newest_first = [
+        [str(1796486400 * 1000), "50000", "51000"],
+        [str(1796400000 * 1000), "200000", "190000"],
+    ]
+    closed = _sources._filter_closed_okx_perp_taker(raw_newest_first, now_s)
+    assert len(closed) == 1 and closed[0][0] == 1796400000, f"Forming OKX 1D bar leaked: {closed}"
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "pt.db"))
+        # 7 closed bars (-100 each => -700) + 1 forming bar (+99999)
+        rows = [(1796400000 - i * 86400, 1000.0, 900.0) for i in range(7)]
+        rows.append((1796486400, 1.0, 100000.0))
+        _store.put_perp_taker(con, "okx", "BTC-USDT-SWAP", "1D", rows)
+        _, meta = _pack.build(con, {}, now_ts=now_s, pack_no=1)
+        con.close()
+        assert meta["metrics"]["derivs"]["perp_cvd_btc"]["7d"] == -700.0, (
+            f"Unclosed OKX perp_taker bar polluted 7D CVD: {meta['metrics']['derivs']['perp_cvd_btc']}"
+        )
+
+
+def test_cmc_funding_avg_parser():
+    """CMC funding parser must read avgFundingRate (decimal -> pct) and reject out-of-range values."""
+    import sources as _sources
+
+    val = _sources._parse_cmc_funding_avg_pct({"data": {"avgFundingRate": 0.00001404}})
+    assert val is not None and abs(val - 0.001404) < 1e-9, f"Unexpected CMC avg funding pct: {val}"
+    legacy = _sources._parse_cmc_funding_avg_pct({"data": {"current": {"value": 0.012}}})
+    assert legacy == 0.012, f"Legacy CMC avg funding failed: {legacy}"
+    assert _sources._parse_cmc_funding_avg_pct({"data": {"avgFundingRate": 5.0}}) is None, "Out-of-range funding accepted"
+
+
+def test_coinmetrics_split_date_realised_price():
+    """When CoinMetrics PriceUSD settles 1 day ahead of CapMVRVCur, align on latest common date instead of nulling."""
+    import pack as _pack
+    import store as _store
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "cm.db"))
+        d1, d2 = 1796342400, 1796428800  # Dec 4, Dec 5
+        _store.put_onchain(con, "PriceUSD", [(d1, 50000.0), (d2, 42000.0)])
+        _store.put_onchain(con, "CapMVRVCur", [(d1, 0.80)])
+        _, meta = _pack.build(con, {}, now_ts=d2 + 3600, pack_no=1)
+        con.close()
+        oc = meta["metrics"]["onchain"]
+        assert oc["realised_price_derived_usd"] == 62500.0, f"Split-date realised price wrong: {oc}"
+        assert oc["price_ts"] == d2 and oc["mvrv_ts"] == d1 and oc["realised_price_ts"] == d1, (
+            f"Per-metric CoinMetrics timestamps misaligned: {oc}"
+        )
+
+
+def test_usd_calendar_weekend_rollover():
+    """Ending-week past events with nextweek_ok=False must emit WEEKEND_ROLLOVER, never OK."""
+    import pack as _pack
+    import store as _store
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "cal2.db"))
+        now_s = 1796521280  # Sun 2026-12-06 01:41 UTC
+        past_ev = [{"ts": 1796391000, "utc": "2026-12-04 13:30 UTC", "impact": "High", "title": "NFP", "forecast": "", "previous": ""}]
+        _, meta = _pack.build(
+            con,
+            {"usd-calendar": {"fetched_ts": now_s, "events": past_ev, "nextweek_ok": False}},
+            now_ts=now_s,
+            pack_no=1,
+        )
+        con.close()
+        uc = meta["metrics"]["macro"]["usd_calendar"]
+        assert uc["status"] == "WEEKEND_ROLLOVER" and uc["reason"], f"Expected WEEKEND_ROLLOVER with reason, got {uc}"
+
+
+def test_coinbase_premium_hourly_bucketing():
+    """Clustered snapshots in the same UTC hour must not double-weight the rolling 24H Coinbase premium mean."""
+    import pack as _pack
+    import store as _store
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "cb.db"))
+        now_s = 1796521200  # top of hour
+        # 3 clustered snaps in hour -1 (-30, -30, -20 -> latest -20), 1 snap in hour -2 (-10), 1 snap in hour -3 (-10)
+        _store.put_snapshot(con, now_s - 3500, {"cb_prem_bps": -30.0})
+        _store.put_snapshot(con, now_s - 3400, {"cb_prem_bps": -30.0})
+        _store.put_snapshot(con, now_s - 3300, {"cb_prem_bps": -20.0})
+        _store.put_snapshot(con, now_s - 7200, {"cb_prem_bps": -10.0})
+        _store.put_snapshot(con, now_s - 10800, {"cb_prem_bps": -10.0})
+        # Current build: coinbase 99.90 vs binance 100.00 => -10.00 bps (hour 0)
+        # Hourly buckets: [-10, -10, -20, -10] -> avg = -12.50 bps across 4 distinct hours
+        extras = {"live-spot": {"ts": now_s, "prices": {"binance": 100.0, "coinbase": 99.90}}}
+        _, meta = _pack.build(con, extras=extras, now_ts=now_s, pack_no=1)
+        con.close()
+        sf = meta["metrics"]["spot_flow"]
+        assert sf["coinbase_premium_24h_samples"] == 4, f"Expected 4 hourly buckets, got {sf}"
+        assert sf["coinbase_premium_24h_avg_bps"] == -12.5, f"Clustered snaps biased mean: {sf}"
+
+
+def test_okx_l2_uses_books_full():
+    """OKX L2 order-book collector must query books-full?sz=5000 before books?sz=400 fallback."""
+    src = (ROOT / "sources.py").read_text(encoding="utf-8")
+    assert "market/books-full?instId=BTC-USDT&sz=5000" in src, "OKX L2 collector must use books-full?sz=5000"
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
