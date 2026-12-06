@@ -211,6 +211,15 @@ def test_standard_data_feed_exports():
     if fg is not None:
         assert isinstance(fg.get("value"), int) and 0 <= fg["value"] <= 100, f"Invalid fear_greed value: {fg}"
 
+    sl7 = (metrics["structure"].get("d1") or {}).get("swing_levels_7bar")
+    assert isinstance(sl7, dict), "Missing structure.d1.swing_levels_7bar"
+    for k in ("upper_level", "lower_level", "structural_floor", "swing_highs", "swing_lows"):
+        assert k in sl7, f"Missing {k} in swing_levels_7bar"
+
+    cs = metrics["macro"].get("catalyst_schedule")
+    assert isinstance(cs, dict) and cs.get("source") == "curated_local", f"Missing/invalid catalyst_schedule: {cs}"
+    assert "shock_flag" in cs and "upcoming" in cs, "catalyst_schedule missing shock_flag or upcoming"
+
 
 def test_algoros_sopr_parser():
     """Algoros SSR parser must validate ranges (SOPR, currency STH price, Unicode-minus Z) + non-future UTC timestamp."""
@@ -303,6 +312,33 @@ def test_usd_calendar_parser_and_fail_closed():
         _, m2 = _pack.build(con, {}, now_ts=now_s, pack_no=1)
         assert m2["metrics"]["macro"]["usd_calendar"]["status"] == "UNAVAILABLE"
         con.close()
+
+
+def test_swing_levels_7bar_selection():
+    """swing_levels_7bar selects 7-bar closed 1D pivots and sets lower_level=None when below all lows."""
+    import compute as _compute
+
+    bars = []
+    for i in range(60):
+        ts = 1790000000 + i * 86400
+        close = 60000.0
+        hi, lo = close + 500.0, close - 500.0
+        if i == 25:  # major structural floor
+            lo, close = 55000.0, 56000.0
+        elif i == 35:  # upper swing high
+            hi, close = 63000.0, 62000.0
+        elif i == 45:  # higher swing low
+            lo, close = 57500.0, 58500.0
+        bars.append((ts, close, hi, lo, close, 1000.0, 60000000.0, 500.0))
+
+    mid = _compute.swing_levels_7bar(bars, ref_price=60000.0)
+    assert mid is not None
+    assert mid["upper_level"][1] == 63000.0
+    assert mid["lower_level"][1] == 57500.0
+    assert mid["structural_floor"][1] == 55000.0
+
+    broken = _compute.swing_levels_7bar(bars, ref_price=52000.0)
+    assert broken["lower_level"] is None, f"Expected lower_level=None below all lows, got {broken['lower_level']}"
 
 
 if __name__ == "__main__":

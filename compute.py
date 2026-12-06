@@ -319,6 +319,44 @@ def swing_pivots(bars, left=2, right=2):
     return highs[-4:], lows[-4:]
 
 
+def swing_levels_7bar(bars, ref_price, lookback=120, floor_lookback=45, left_right=3):
+    """7-bar (L=3/R=3) closed 1D fractal swing structure: upper_level, lower_level, structural_floor."""
+    if not bars or len(bars) < left_right * 2 + 1:
+        return None
+    window = bars[-lookback:]
+    highs, lows = [], []
+    n = len(window)
+    for i in range(left_right, n - left_right):
+        ts = int(window[i][0])
+        hi = window[i][2]
+        lo = window[i][3]
+        if all(hi >= window[i - j][2] and hi > window[i + j][2] for j in range(1, left_right + 1)):
+            highs.append((ts, hi))
+        if all(lo <= window[i - j][3] and lo < window[i + j][3] for j in range(1, left_right + 1)):
+            lows.append((ts, lo))
+
+    above_highs = [p for p in highs if p[1] > ref_price]
+    upper = above_highs[-1] if above_highs else (highs[-1] if highs else None)
+
+    floor_cutoff_ts = int(window[-min(floor_lookback, n)][0])
+    recent_lows = [p for p in lows if p[0] >= floor_cutoff_ts] or lows
+    floor = min(recent_lows, key=lambda p: p[1]) if recent_lows else None
+
+    below_lows = [
+        p for p in lows
+        if p[1] < ref_price and (floor is None or p[1] > floor[1])
+    ]
+    lower = below_lows[-1] if below_lows else None
+
+    return {
+        "upper_level": upper,
+        "lower_level": lower,
+        "structural_floor": floor,
+        "swing_highs": highs[-6:],
+        "swing_lows": lows[-6:],
+    }
+
+
 def spot_cvd(bars, n):
     """Net spot taker delta (BTC) over last n closed bars when taker_buy_vol is present."""
     if len(bars) < n:

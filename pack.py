@@ -8,6 +8,7 @@ Zero opinion words. Every derived or estimated value is explicitly labelled.
 """
 import json
 import math
+import pathlib
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -199,6 +200,57 @@ def _load_usd_calendar(con, extras, now_ts):
     }, line
 
 
+def _load_catalyst_schedule(now_ts):
+    """Read curated local macro/crypto catalyst schedule + shock flag deterministically vs now_ts."""
+    cat_path = pathlib.Path(__file__).resolve().parent / "catalysts.json"
+    if not cat_path.exists():
+        return None, "- Catalyst schedule: UNAVAILABLE — local catalysts.json missing"
+    try:
+        raw = json.loads(cat_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        return None, f"- Catalyst schedule: UNAVAILABLE — catalysts.json parse failed ({type(e).__name__})"
+
+    shock = raw.get("shock_flag") or {}
+    shock_obj = {
+        "active": bool(shock.get("active", False)),
+        "headline": str(shock.get("headline") or ""),
+        "triggered_utc": shock.get("triggered_utc"),
+    }
+    upcoming = []
+    for ev in raw.get("events") or []:
+        ts_str = ev.get("timestamp_utc")
+        if not ts_str:
+            continue
+        try:
+            dt = datetime.fromisoformat(str(ts_str).replace("Z", "+00:00"))
+            ev_ts = int(dt.timestamp())
+        except Exception:
+            continue
+        if ev_ts <= now_ts:
+            continue
+        upcoming.append({
+            "name": ev.get("name"),
+            "tier": int(ev.get("tier") or 2),
+            "category": ev.get("category") or "macro",
+            "timestamp_utc": ts_str,
+            "ts": ev_ts,
+            "hours_to_event": round((ev_ts - now_ts) / 3600.0, 1),
+        })
+    upcoming.sort(key=lambda e: (e["ts"], e["tier"], str(e["name"])))
+    shock_lbl = "ACTIVE" if shock_obj["active"] else "OFF"
+    if upcoming:
+        top = " · ".join(f"{e['name']} (T{e['tier']}, {e['timestamp_utc'][:10]}, +{e['hours_to_event']}h)" for e in upcoming[:3])
+        line = f"- Catalyst schedule (curated local Tier 1/2, shock={shock_lbl}): {top}"
+    else:
+        line = f"- Catalyst schedule (curated local Tier 1/2, shock={shock_lbl}): no upcoming events"
+    return {
+        "status": "OK",
+        "source": "curated_local",
+        "shock_flag": shock_obj,
+        "upcoming": upcoming,
+    }, line
+
+
 def build(con, extras=None, now_ts=None, pack_no=1):
     """Build deterministic data-only markdown + structured metadata dict."""
     extras = extras or {}
@@ -275,6 +327,15 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             ls = ", ".join(f"${p:,.0f} ({ymd(t)})" for t, p in lo1d[-3:]) or "none"
             s1_lines.append(f"- Observed 1D swing pivots (2-bar closed fractal): highs [{hs}] · lows [{ls}]")
 
+        sl7 = C.swing_levels_7bar(d1, last_1d[4], lookback=120, floor_lookback=45, left_right=3)
+        def _piv7(p):
+            return {"ts": int(p[0]), "date": ymd(p[0]), "price": _num(p[1], 2)} if p else None
+        if sl7:
+            up_s = f"${sl7['upper_level'][1]:,.2f} ({ymd(sl7['upper_level'][0])})" if sl7["upper_level"] else "NONE"
+            lo_s = f"${sl7['lower_level'][1]:,.2f} ({ymd(sl7['lower_level'][0])})" if sl7["lower_level"] else "NONE_BELOW_CLOSE"
+            fl_s = f"${sl7['structural_floor'][1]:,.2f} ({ymd(sl7['structural_floor'][0])})" if sl7["structural_floor"] else "NONE"
+            s1_lines.append(f"- 7-bar 1D fractal levels (L=3/R=3, 120d lookback): upper {up_s} · lower {lo_s} · 45d structural floor {fl_s}")
+
         m_d1 = {
             "ts": int(last_1d[0]),
             "close": _num(last_1d[4], 2),
@@ -296,6 +357,18 @@ def build(con, extras=None, now_ts=None, pack_no=1):
                 "highs": [{"ts": int(t), "date": ymd(t), "price": _num(p, 2)} for t, p in hi1d[-3:]],
                 "lows": [{"ts": int(t), "date": ymd(t), "price": _num(p, 2)} for t, p in lo1d[-3:]],
             },
+            "swing_levels_7bar": (
+                {
+                    "method": "7-bar closed 1D fractal (L=3, R=3, 120d lookback)",
+                    "upper_level": _piv7(sl7["upper_level"]),
+                    "lower_level": _piv7(sl7["lower_level"]),
+                    "structural_floor": _piv7(sl7["structural_floor"]),
+                    "swing_highs": [_piv7(p) for p in sl7["swing_highs"]],
+                    "swing_lows": [_piv7(p) for p in sl7["swing_lows"]],
+                }
+                if sl7
+                else None
+            ),
         }
 
     if h4:
@@ -964,6 +1037,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
 
     m_usd_cal, cal_line = _load_usd_calendar(con, extras, now_ts)
     s6_lines.append(cal_line)
+    m_cat_sched, cat_line = _load_catalyst_schedule(now_ts)
+    s6_lines.append(cat_line)
 
     # Crypto Fear & Greed Index (Alternative.me daily, live extra first, DB fallback for --rebuild)
     fg_ex = extras.get("fear-greed") or {}
@@ -997,6 +1072,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "spx": m_spx,
         "btc_spx_corr": m_corr,
         "usd_calendar": m_usd_cal,
+        "catalyst_schedule": m_cat_sched,
         "fear_greed": m_fear_greed,
     }
 
