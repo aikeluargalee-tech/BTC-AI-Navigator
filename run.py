@@ -22,9 +22,9 @@ import pack  # noqa: E402
 import sources  # noqa: E402
 import store  # noqa: E402
 
-PROMPT_FILE = ROOT / "prompts" / "btc-ai-trading-navigator-v1.1.md"
+PROMPT_FILE = ROOT / "prompts" / "btc-ai-trading-navigator-v1.3.md"
 QUICK_PROMPT_FILE = ROOT / "prompts" / "btc-ai-trading-navigator-quick-v1.0.md"
-PROMPT_VERSION = "navigator v1.1"
+PROMPT_VERSION = "navigator v1.3"
 DB_PATH = ROOT / "navigator.db"
 
 

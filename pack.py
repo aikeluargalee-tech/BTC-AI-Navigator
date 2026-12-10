@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 import compute as C
 import store as S
 
-PACK_VERSION = "navigator v1.1"
+PACK_VERSION = "navigator v1.3"
 TOLERANCE_H = {
     "structure": 6.0,
     "spot_flow": 2.0,

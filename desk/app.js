@@ -877,7 +877,7 @@
   function currentPacketText() {
     const raw = (STATE.dataMd || "").trim();
     const deep = (STATE.promptDeep || "").trim();
-    if (!raw && !deep) return "Loading data.md + Deep Assessment (v1.1)...";
+    if (!raw && !deep) return "Loading data.md + Deep Assessment (v1.3)...";
     return raw && deep ? `${raw}\n\n---\n\n${deep}` : (raw || deep);
   }
 
@@ -886,11 +886,11 @@
     const txt = currentPacketText();
     const { before } = ensureVideoSlots(host, "aiBefore", null, "./assets/ai-video.mp4");
     before.innerHTML = `
-      ${banner(5, "hdr_5", "AI DEEP ANALYSIS PACKET", "hdr_5_sub", "One ready-to-paste bundle: today's live market snapshot (data.md) + Deep Assessment (v1.1).")}
+      ${banner(5, "hdr_5", "AI DEEP ANALYSIS PACKET", "hdr_5_sub", "One ready-to-paste bundle: today's live market snapshot (data.md) + Deep Assessment (v1.3).")}
 
       <div class="plain-card" style="margin-bottom:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-          <b style="font-size:13px;">${esc(tr("ai_card_title", "Deep Assessment (v1.1 + data.md)"))}</b>
+          <b style="font-size:13px;">${esc(tr("ai_card_title", "Deep Assessment (v1.3 + data.md)"))}</b>
           <span class="badge acc">${txt.length.toLocaleString()} ${esc(tr("chars_lbl", "chars"))}</span>
         </div>
         <ul class="flag-list" style="list-style:none;padding-left:0;margin-bottom:10px;">
@@ -994,7 +994,7 @@
           fetchJson("../metrics.json"),
           fetchText("../data.md").catch(() => ""),
           fetchJson("./data/spot_traps.json").catch(() => null),
-          fetchText("../prompts/btc-ai-trading-navigator-v1.1.md").catch(() => ""),
+          fetchText("../prompts/btc-ai-trading-navigator-v1.3.md").catch(() => ""),
           gateUrl ? fetchJson(gateUrl).catch(() => null) : Promise.resolve(null),
         ]);
         STATE.metrics = metrics;
