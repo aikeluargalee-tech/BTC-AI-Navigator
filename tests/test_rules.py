@@ -181,6 +181,7 @@ def test_standard_data_feed_exports():
     assert metrics.get("schema_version") == "1.0", f"Unexpected schema_version: {metrics.get('schema_version')}"
     assert metrics.get("source") == "BTC-AI-Navigator", f"Unexpected source: {metrics.get('source')}"
     assert metrics.get("pack_no") == pack_meta.get("pack_no"), "metrics.json pack_no mismatch with pack.json"
+    assert isinstance(metrics.get("build_cadence"), dict), "Missing build_cadence in metrics.json"
 
     for domain in ("structure", "spot_flow", "derivs", "onchain", "flows", "macro"):
         assert domain in metrics and isinstance(metrics[domain], dict), f"Missing domain in metrics.json: {domain}"
@@ -235,6 +236,14 @@ def test_standard_data_feed_exports():
     fg = metrics["macro"]["fear_greed"]
     if fg is not None:
         assert isinstance(fg.get("value"), int) and 0 <= fg["value"] <= 100, f"Invalid fear_greed value: {fg}"
+
+    vp30 = metrics["structure"].get("volume_profile")
+    if vp30:
+        assert vp30.get("method"), "Missing volume_profile.method disclosure"
+    assert metrics["spot_flow"].get("spot_cvd_venue") == "binance", "Missing spot_cvd_venue disclosure"
+    opt = metrics["derivs"].get("options") or {}
+    if opt.get("dvol") is not None and (metrics["structure"].get("d1") or {}).get("rv30_pct") is not None:
+        assert "iv_rv_spread_vol_pts" in opt and opt.get("iv_rv_spread_units") == "vol_pts", f"Missing iv_rv_spread disclosure: {opt}"
 
     sl7 = (metrics["structure"].get("d1") or {}).get("swing_levels_7bar")
     assert isinstance(sl7, dict), "Missing structure.d1.swing_levels_7bar"
@@ -670,6 +679,52 @@ def test_live_spot_parity_bs25d_and_continuous_cb_prem():
         sf = meta["metrics"]["spot_flow"]
         assert sf["coinbase_premium_rolling_method"] == "closed_1h_klines"
         assert abs(sf["coinbase_premium_24h_avg_bps"] - (-10.0)) < 0.05
+
+
+def test_kline_continuity_in_store():
+    """Stored closed UTC klines in navigator.db must have zero missing steps across indicator lookback windows."""
+    db = ROOT / "navigator.db"
+    if not db.exists():
+        return
+    import store as _store
+
+    con = _store.connect(str(db))
+    checks = [
+        ("binance", "BTCUSDT", "1Dutc", 86400, 30),
+        ("binance", "BTCUSDT", "4H", 14400, 60),
+        ("binance", "BTCUSDT", "1H", 3600, 720),
+    ]
+    cb_1h = _store.get_klines(con, "coinbase", "BTC-USD", "1H")
+    if len(cb_1h) >= 168:
+        checks.append(("coinbase", "BTC-USD", "1H", 3600, 168))
+    for venue, sym, iv, step, win in checks:
+        rows = _store.get_klines(con, venue, sym, iv, limit=win)
+        gaps = [
+            (rows[i][0], rows[i + 1][0], (rows[i + 1][0] - rows[i][0]) // step - 1)
+            for i in range(len(rows) - 1)
+            if rows[i + 1][0] - rows[i][0] != step
+        ]
+        assert not gaps, f"Kline continuity gaps in {venue} {iv} (last {win}): {gaps[:3]}"
+    con.close()
+
+
+def test_catalyst_horizon_minimum():
+    """catalysts.json must retain upcoming events at least 30 days beyond the current pack build timestamp."""
+    pj = ROOT / "pack.json"
+    if not pj.exists():
+        return
+    from datetime import datetime
+
+    built_ts = int(json.loads(pj.read_text(encoding="utf-8")).get("built_ts") or time.time())
+    raw = json.loads((ROOT / "catalysts.json").read_text(encoding="utf-8"))
+    ev_ts = []
+    for ev in raw.get("events") or []:
+        ts_s = ev.get("timestamp_utc")
+        if ts_s:
+            ev_ts.append(int(datetime.fromisoformat(str(ts_s).replace("Z", "+00:00")).timestamp()))
+    assert ev_ts and max(ev_ts) >= built_ts + 30 * 86400, (
+        f"catalysts.json horizon too short: max={max(ev_ts) if ev_ts else None}, need >= {built_ts + 30 * 86400}"
+    )
 
 
 if __name__ == "__main__":

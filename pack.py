@@ -40,6 +40,12 @@ def ymd(ts):
     return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d")
 
 
+def ymd_hm(ts):
+    if not ts:
+        return "unstamped"
+    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
 def age_h(ts, now_ts):
     if not ts:
         return None
@@ -135,6 +141,7 @@ def _vp_bundle(vp):
         "bars": int(vp["bars"]),
         "bin_size_usd": 100.0,
         "va_pct": 0.70,
+        "method": "uniform_bar_spread_1h_greedy_70va_100usd_bins",
         "poc": _num(vp["poc"], 2),
         "vah": _num(vp["vah"], 2),
         "val": _num(vp["val"], 2),
@@ -263,7 +270,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     extras = extras or {}
     now_ts = int(now_ts if now_ts is not None else time.time())
     flags = [
-        "Every indicator uses CLOSED UTC bars only; forming candles are excluded",
+        "Every kline-derived indicator uses CLOSED UTC bars only (forming candles excluded); live spot tickers, L2 books, DVOL, and Algoros SOPR reflect current-session snapshots",
         "Derived values say DERIVED; estimated liquidation figures say ESTIMATED and are strictly separate from visible L2 order books",
         "Two paid-only on-chain pillars (real-time SOPR and exchange netflow) remain declared as gaps — not zeros",
     ]
@@ -644,7 +651,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
                 "ask_btc": _num(bd["ask_btc"], 3),
                 "imb_pct": _num(bd["imb_pct"], 2),
             }
-        s2_lines.append(f"- Visible L2 Order-Book Depth ({v_list} REST snapshot — visible resting book only): " + " | ".join(b_parts))
+        ep_used = books_ex.get("okx_endpoint_used")
+        ep_s = f" [okx:{ep_used}]" if ep_used else ""
+        s2_lines.append(f"- Visible L2 Order-Book Depth ({v_list}{ep_s} REST snapshot — visible resting book only): " + " | ".join(b_parts))
         tb = books_ex.get("top_bid_wall")
         ta = books_ex.get("top_ask_wall")
         if tb and ta:
@@ -654,6 +663,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             )
         m_l2 = {
             "venues": list(books_ex.get("venues") or []),
+            "okx_endpoint_used": ep_used,
             "bands": m_bands,
             "top_bid_wall": {"price": _num(tb[0], 2), "btc": _num(tb[1], 3), "venue": tb[2]} if tb else None,
             "top_ask_wall": {"price": _num(ta[0], 2), "btc": _num(ta[1], 3), "venue": ta[2]} if ta else None,
@@ -679,6 +689,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "coinbase_premium_7d_samples": cb_7d_n if prices and cb_prem_bps is not None else 0,
         "coinbase_premium_rolling_method": cb_roll_method,
         "spot_cvd_btc": {"24h": _num(cvd_24h, 2), "7d": _num(cvd_7d, 2), "30d": _num(cvd_30d, 2)},
+        "spot_cvd_venue": "binance",
         "last_1d_taker_buy_ratio_pct": _num(tbr, 2),
         "last_1d_net_taker_btc": _num(net_1d, 2),
         "l2_order_book": m_l2,
@@ -763,9 +774,10 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         rv30_cur = C.realized_vol([b[4] for b in d1], 30) if d1 else None
         if rv30_cur is not None:
             var_prem = der_ex["dvol"] - rv30_cur
-        vp_s = f" · variance premium (DVOL − RV30d) {fmt_signed(var_prem, 2, ' vol pts')}" if var_prem is not None else ""
+        vp_s = f" · IV−RV30 spread (DVOL − RV30d) {fmt_signed(var_prem, 2, ' vol pts')}" if var_prem is not None else ""
         pct_s = f" ({der_ex['dvol_pct_240d']:.1f}/100 of {der_ex.get('dvol_n', 240)}d)" if der_ex.get("dvol_pct_240d") is not None else ""
-        s3_lines.append(f"- Deribit DVOL (30d implied vol): {der_ex['dvol']:.2f}%{pct_s}{vp_s}")
+        dvol_ts_s = f" [current-day snapshot @ {ymd_hm(der_ex['ts'])}]" if der_ex.get("ts") else ""
+        s3_lines.append(f"- Deribit DVOL (30d implied vol{dvol_ts_s}): {der_ex['dvol']:.2f}%{pct_s}{vp_s}")
     if der_ex.get("atm_iv") is not None:
         dte_s = f" · {der_ex['dte']:.1f} DTE" if der_ex.get("dte") is not None else ""
         if der_ex.get("skew_put_strike") and der_ex.get("skew_call_strike"):
@@ -852,6 +864,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "dvol_percentile": _num(der_ex.get("dvol_pct_240d"), 1),
             "dvol_window_days": der_ex.get("dvol_n") if der_ex.get("dvol") is not None else None,
             "variance_premium": _num(var_prem, 2),
+            "iv_rv_spread_vol_pts": _num(var_prem, 2),
+            "iv_rv_spread_units": "vol_pts",
             "target_expiry": der_ex.get("expiry"),
             "dte": _num(der_ex.get("dte"), 1),
             "atm_iv": _num(der_ex.get("atm_iv"), 2),
@@ -956,7 +970,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     if sopr_fresh:
         sopr_parts = [f"{lbl} {alg_vals[k]:.3f}" for k, lbl, _ in alg_sopr_keys if alg_vals.get(k) is not None]
         s4_lines.append(
-            f"- SOPR suite (Algoros own-node daily, single ledger, as of {ymd(sopr_ts)}): " + " · ".join(sopr_parts)
+            f"- SOPR suite (Algoros own-node current-day snapshot, single ledger, as of {ymd_hm(sopr_ts)}): " + " · ".join(sopr_parts)
         )
         gaps_list = ["exchange_netflow"]
         flags[2] = "SOPR suite (SOPR/aSOPR/STH/LTH) uses Algoros single-ledger daily node; exchange netflow remains UNAVAILABLE — paid on-chain tier only"
@@ -968,9 +982,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     mvrv_z = alg_vals.get("mvrv_z_score") if alg_fresh else None
     if sth_rp is not None:
         dist_s = f" (live spot {fmt_signed((live_spot_ref / sth_rp - 1.0) * 100.0, 1, '%')} vs basis)" if live_spot_ref and sth_rp > 0 else ""
-        s4_lines.append(f"- STH Cost Basis / Realized Price (Algoros own-node daily, as of {ymd(sopr_ts)}): ${sth_rp:,.0f}{dist_s}")
+        s4_lines.append(f"- STH Cost Basis / Realized Price (Algoros current-day snapshot, as of {ymd_hm(sopr_ts)}): ${sth_rp:,.0f}{dist_s}")
     if mvrv_z is not None:
-        s4_lines.append(f"- MVRV Z-Score (Algoros own-node daily, as of {ymd(sopr_ts)}): {mvrv_z:.2f}")
+        s4_lines.append(f"- MVRV Z-Score (Algoros current-day snapshot, as of {ymd_hm(sopr_ts)}): {mvrv_z:.2f}")
 
     if not sopr_fresh:
         for k, _, _ in alg_sopr_keys:
@@ -1307,7 +1321,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
 
     # ------------------------------------------------------------ 7. COMPARABILITY
     s7_lines = [
-        "- Closed-bar convention: all technicals, VWAP, Volume Profile, Spot CVD, and pivot highs/lows use CLOSED UTC bars only; live tickers and L2 books are same-session snapshots.",
+        "- Closed-bar convention: all kline-derived technicals, VWAP, Volume Profile, Spot CVD, and pivot highs/lows use CLOSED UTC bars only; live tickers, L2 books, DVOL, and Algoros SOPR reflect current-session snapshots.",
+        "- Volume Profile approximation: DERIVED by spreading each closed 1H bar's volume uniformly across its high–low $100 bins with a single-bin greedy 70% Value Area (may differ slightly from exchange/1m profiles).",
         "- Order book vs liquidations: Section 2 L2 depth reflects visible resting exchange orders; Section 3 liquidation clusters are CoinMarketCap model ESTIMATES — never conflate them.",
         "- On-chain price vs venue spot: CoinMetrics daily series settles ~T-1 day; never treat CoinMetrics vs live spot as a venue premium.",
         "- On-chain ledger separation: CoinMetrics, Algoros, and Kote Charts (kotecharts.com, non-commercial attribution) are independent indexers with distinct cohort rules — never blend thresholds across vendors.",
@@ -1417,6 +1432,18 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     for title, lines in md_sections:
         body_parts.append(title + "\n" + "\n".join(lines))
 
+    snaps_week = S.get_snapshots(con, now_ts - 7 * 86400)
+    snap_gaps_h = sorted((snaps_week[i][0] - snaps_week[i - 1][0]) / 3600.0 for i in range(1, len(snaps_week)) if snaps_week[i][0] > snaps_week[i - 1][0])
+    med_gap_h = None
+    if snap_gaps_h:
+        mid_i = len(snap_gaps_h) // 2
+        med_gap_h = snap_gaps_h[mid_i] if len(snap_gaps_h) % 2 else (snap_gaps_h[mid_i - 1] + snap_gaps_h[mid_i]) / 2.0
+    m_cadence = {
+        "snapshots_7d": len(snaps_week),
+        "median_gap_h": round(med_gap_h, 2) if med_gap_h is not None else None,
+        "expected_max_age_h": 2.0,
+    }
+
     data_md = "\n\n".join(body_parts).strip() + "\n"
     metrics = {
         "schema_version": "1.0",
@@ -1431,6 +1458,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "complete": full_complete,
         "core_complete": core_complete,
         "full_complete": full_complete,
+        "build_cadence": m_cadence,
         "sections": sections_meta,
         "flags": flags_with_gaps,
         "gaps": gaps_list,
@@ -1453,6 +1481,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "complete": full_complete,
         "core_complete": core_complete,
         "full_complete": full_complete,
+        "build_cadence": m_cadence,
         "sections": sections_meta,
         "flags": flags_with_gaps,
         "store": S.counts(con),

@@ -59,7 +59,7 @@
   <p class="check" id="check"></p>
   <p class="note">Standalone &amp; self-collected: Binance Vision · OKX · Coinbase · Kraken · Deribit · CoinMarketCap · CoinMetrics · Algoros · Kote Charts · DefiLlama · Yahoo Finance · FRED · ForexFactory · Alternative.me.
   Same closed-UTC data first: <b>Copy Quick Pack</b> for your 2-minute daily check, <b>Copy Deep Pack</b> for weekly or alert-triggered 3-stage reviews (<code>v1.3</code>).
-  <b>Refresh ⇢ rebuild</b> opens this repo's build workflow — press <b>Run workflow</b> (~15s), wait for Pages to deploy, then click <b>Re-read</b> (also auto-rebuilds hourly at :11 UTC).</p>
+  <b>Refresh ⇢ rebuild</b> opens this repo's build workflow — press <b>Run workflow</b> (~15s), wait for Pages to deploy, then click <b>Re-read</b> (best-effort GitHub schedule; press <b>Refresh ⇢ rebuild</b> anytime for a fresh live pack).</p>
   <pre id="body" class="err">loading pack…</pre>
 </div>
 <script>
@@ -87,23 +87,29 @@ function stamp(){
 function renderView(){
   $("copyQuick").classList.toggle("active-mode", VIEW_MODE === "quick");
   $("copyDeep").classList.toggle("active-mode", VIEW_MODE === "deep");
-  $("body").textContent = VIEW_MODE === "quick" ? QUICK_RAW : DEEP_RAW;
-  $("body").className = "";
+  const isQ = VIEW_MODE === "quick";
+  $("body").textContent = isQ ? (QUICK_RAW || "Quick Pack failed to load — press Re-read or use Copy Deep Pack.") : DEEP_RAW;
+  $("body").className = (isQ && !QUICK_RAW) ? "err" : "";
   $("copyQuick").disabled = !QUICK_RAW;
   $("copyDeep").disabled = !DEEP_RAW;
 }
 
 async function copyText(text, btn, label){
+  if (!text) return;
   try{
     await navigator.clipboard.writeText(text);
     btn.textContent = `Copied ${label} (${text.length.toLocaleString()} chars)`;
     setTimeout(() => btn.textContent = `Copy ${label} Pack`, 1600);
   }catch(e){
-    const ta = document.createElement("textarea");
-    ta.value = text; document.body.appendChild(ta); ta.select();
-    document.execCommand("copy"); ta.remove();
-    btn.textContent = `Copied ${label}`;
-    setTimeout(() => btn.textContent = `Copy ${label} Pack`, 1600);
+    let ok = false;
+    try{
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      ok = document.execCommand("copy");
+      ta.remove();
+    }catch(_){ ok = false; }
+    btn.textContent = ok ? `Copied ${label}` : "Copy failed — select manually";
+    setTimeout(() => btn.textContent = `Copy ${label} Pack`, 2000);
   }
 }
 
@@ -128,7 +134,7 @@ async function load(bust){
     const ms = Math.round(performance.now() - t0);
     const changed = DEEP_RAW && deepText !== DEEP_RAW ? deepText.length - DEEP_RAW.length : (DEEP_RAW ? 0 : null);
     DEEP_RAW = deepText;
-    QUICK_RAW = quickText || deepText;
+    QUICK_RAW = quickText;
 
     const pno = $("packno");
     if (meta.pack_no != null){
@@ -139,11 +145,13 @@ async function load(bust){
     const parts = [];
     if (meta.built) parts.push("built " + meta.built);
     if (meta.pack_version) parts.push(meta.pack_version);
+    const stalePack = meta.built_ts && (Date.now() / 1000 - meta.built_ts) > 7200;
+    if (stalePack) parts.push("STALE (>2h)");
     $("asof").textContent = parts.join(" · ");
 
     const b = $("state");
-    b.textContent = meta.complete ? "COMPLETE" : "PARTIAL";
-    b.className = "badge " + (meta.complete ? "complete" : "partial");
+    b.textContent = !meta.complete ? "PARTIAL" : (stalePack ? "COMPLETE · STALE" : "COMPLETE");
+    b.className = "badge " + (meta.complete && !stalePack ? "complete" : "partial");
     $("strip").innerHTML = (meta.sections || []).map(chip).join("");
 
     renderView();

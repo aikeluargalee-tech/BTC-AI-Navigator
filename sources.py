@@ -237,17 +237,19 @@ def order_books(con):
         notes.append(f"coinbase: {type(e).__name__}")
 
     # OKX L2 (books-full up to 5000 levels so +-2% depth & +-3% walls are fully covered; fallback to books?sz=400)
+    okx_endpoint = None
     try:
         row = None
-        for okx_url in (
-            "https://www.okx.com/api/v5/market/books-full?instId=BTC-USDT&sz=5000",
-            "https://www.okx.com/api/v5/market/books?instId=BTC-USDT&sz=400",
+        for ep_name, okx_url in (
+            ("books-full", "https://www.okx.com/api/v5/market/books-full?instId=BTC-USDT&sz=5000"),
+            ("books", "https://www.okx.com/api/v5/market/books?instId=BTC-USDT&sz=400"),
         ):
             try:
                 d = _get(okx_url)
                 cand = (d.get("data") or [{}])[0]
                 if cand.get("bids") and cand.get("asks"):
                     row = cand
+                    okx_endpoint = ep_name
                     break
             except Exception:
                 continue
@@ -301,6 +303,7 @@ def order_books(con):
         note="; ".join(notes),
         extra={
             "venues": list(per_venue.keys()),
+            "okx_endpoint_used": okx_endpoint,
             "bands": agg_bands,
             "top_bid_wall": best_bid_wall,
             "top_ask_wall": best_ask_wall,

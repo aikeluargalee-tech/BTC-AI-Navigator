@@ -90,19 +90,17 @@
     `;
   }
 
-  function formatNextUpdate(builtTsSec) {
-    const nowMs = Date.now();
-    const d = new Date(nowMs);
-    const cand = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), 11, 0, 0);
-    const builtMs = (builtTsSec || 0) * 1000;
-    if (nowMs >= cand && nowMs < cand + 180000 && builtMs < cand - 60000) {
-      return tr("meta_due", "Updating (~1–3m)...");
+  function formatBuildAge(builtTsSec) {
+    if (!builtTsSec) return tr("age_unknown", "Build age: unknown");
+    const ageSec = Math.max(0, Math.floor(Date.now() / 1000 - Number(builtTsSec)));
+    const hrs = Math.floor(ageSec / 3600);
+    const mins = Math.floor((ageSec % 3600) / 60);
+    if (hrs > 0) {
+      return ageSec > 7200
+        ? `Last build: ${hrs}h ${mins}m ago · Overdue (>2h)`
+        : `Last build: ${hrs}h ${mins}m ago`;
     }
-    const target = nowMs < cand ? cand : cand + 3600000;
-    const rem = Math.max(0, Math.floor((target - nowMs) / 1000));
-    const mins = Math.floor(rem / 60);
-    const secs = rem % 60;
-    return `${tr("meta_next", "Next Update in")} ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
+    return `Last build: ${mins}m ago`;
   }
 
   const liveSpotPrice = (m) =>
@@ -177,13 +175,16 @@
     const parts = String(m.built || "").split(" / ");
     const utcStr = parts[0] || m.built || "unstamped";
     const sgtStr = parts[1] || "";
+    const builtMs = Number(m.built_ts || 0) * 1000;
+    const isStalePack = !builtMs || (Date.now() - builtMs) > 2 * 3600 * 1000;
     el.innerHTML = `
       ${navigator.onLine === false ? `<div><span class="badge warn">${esc(tr("offline_badge", "OFFLINE"))}</span></div>` : ""}
       ${!m.complete ? `<div><span class="badge warn">${esc(tr("badge_partial", "PARTIAL"))}</span></div>` : ""}
+      ${isStalePack ? `<div><span class="badge warn">STALE (&gt;2h)</span></div>` : ""}
       <div><b>${esc(tr("meta_updated", "Updated:"))}</b></div>
       <div>${esc(utcStr)}</div>
       ${sgtStr ? `<div>${esc(sgtStr)}</div>` : ""}
-      <div id="nextUpdateText">${esc(formatNextUpdate(m.built_ts))}</div>
+      <div id="nextUpdateText">${esc(formatBuildAge(m.built_ts))}</div>
       ${spotRef ? `<div>${esc(tr("meta_spot", "Spot:"))} <b>${fmtUsd(spotRef, 2)}</b></div>` : ""}
     `;
   }
@@ -366,7 +367,7 @@
     const vKeys = ["binance", "coinbase", "kraken", "okx"].filter((k) => venues[k] != null);
     const vals = vKeys.map((k) => venues[k]);
     const spread = vals.length >= 2 ? ((Math.max(...vals) - Math.min(...vals)) / Math.min(...vals)) * 100 : sf.venue_spread_pct;
-    const agree = spread != null ? spread <= 0.25 : sf.venues_agree;
+    const agree = spread != null ? spread <= 0.15 : sf.venues_agree;
 
     const g = STATE.gate;
     const d1 = m.structure?.d1 || {};
@@ -1124,7 +1125,14 @@
           const ok = document.execCommand("copy");
           ta.remove();
           if (ok) showCopied();
-        } catch (_) {}
+          else {
+            const msg = document.getElementById("aiCopyMsg");
+            if (msg) msg.textContent = "Copy failed — select manually";
+          }
+        } catch (_) {
+          const msg = document.getElementById("aiCopyMsg");
+          if (msg) msg.textContent = "Copy failed — select manually";
+        }
       };
       if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(txt).then(showCopied).catch(fallbackCopy);
@@ -1382,7 +1390,7 @@
     const nxt = document.getElementById("nextUpdateText");
     if (nxt && STATE.metrics) {
       const nowMs = Date.now();
-      nxt.textContent = formatNextUpdate(STATE.metrics.built_ts);
+      nxt.textContent = formatBuildAge(STATE.metrics.built_ts);
       if (navigator.onLine !== false && isSnapshotBehind(STATE.metrics.built_ts, nowMs) && nowMs - lastHourlyPollAt >= 45000) {
         loadAll();
       }
