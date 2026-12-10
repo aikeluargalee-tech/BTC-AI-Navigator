@@ -366,3 +366,17 @@ def spot_cvd(bars, n):
         return None
     # delta = buy - sell = buy - (total - buy) = 2*buy - total
     return sum(2.0 * b[7] - b[5] for b in window)
+
+
+def bs_25d_strikes(spot, atm_iv_pct, dte):
+    """Return (~25-delta put_strike, ~25-delta call_strike) using stdlib Black-Scholes log-normal delta."""
+    if spot is None or atm_iv_pct is None or dte is None or spot <= 0 or atm_iv_pct <= 0 or dte <= 0:
+        return None, None
+    z = 0.67448975  # N^{-1}(0.75)
+    t_yr = float(dte) / 365.0
+    sigma = float(atm_iv_pct) / 100.0
+    sig_sqrt_t = sigma * math.sqrt(t_yr)
+    drift = 0.5 * sigma * sigma * t_yr
+    put_k = float(spot) * math.exp(-z * sig_sqrt_t + drift)
+    call_k = float(spot) * math.exp(z * sig_sqrt_t + drift)
+    return put_k, call_k

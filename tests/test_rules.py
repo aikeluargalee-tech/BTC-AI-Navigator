@@ -572,6 +572,106 @@ def test_catalysts_tier1_alignment():
             assert int(ev.get("tier") or 0) == 1, f"Tier-1 macro catalyst misclassified in catalysts.json: {ev}"
 
 
+def test_okx_4h_oi_closed_bars_only():
+    """OKX 4H OI collector helper must drop forming 4H bars where ts + 14400 > now_s."""
+    import sources as _sources
+
+    now_s = 1796897587  # 2026-12-10 10:13:07 UTC
+    # 08:00 UTC bar (closes at 12:00 UTC) -> FORMING; 04:00 UTC bar (closed at 08:00 UTC) -> CLOSED
+    forming_ts = (now_s // 14400) * 14400
+    closed_ts = forming_ts - 14400
+    raw = [
+        [str(forming_ts * 1000), "310000", "31000.0", "1500000000"],
+        [str(closed_ts * 1000), "309000", "30900.0", "1490000000"],
+    ]
+    rows = _sources._filter_closed_okx_4h_oi(raw, now_s)
+    assert len(rows) == 1 and rows[0][0] == closed_ts, f"Forming OKX 4H OI bar leaked: {rows}"
+
+
+def test_fail_closed_complete_on_gaps_or_cal():
+    """pack.build() must set complete=False (PARTIAL) whenever gaps are non-empty or usd_calendar is missing/rollover."""
+    import pack as _pack
+    import store as _store
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "fc.db"))
+        now_s = 1796521200
+        # Missing calendar & missing onchain feeds -> gaps non-empty -> complete must be False even if sections populated
+        md_txt, meta = _pack.build(con, {}, now_ts=now_s, pack_no=1)
+        con.close()
+        assert meta["complete"] is False and meta["full_complete"] is False, f"Expected fail-closed complete=False: {meta}"
+        assert "Gaps:" in md_txt, "Expected explicit Gaps line under ## FLAGS"
+
+
+def test_snapshot_delta_dynamic_heading():
+    """PACK delta heading must switch to PACK SNAPSHOT DELTA (X.Xh window) when abs(hrs - 24) > 2."""
+    import pack as _pack
+    import store as _store
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "dl.db"))
+        now_s = 1796895000
+        _store.put_snapshot(con, now_s - int(27.8 * 3600), {"spot": 48000.0})
+        md_wide, _ = _pack.build(con, {"live-spot": {"ts": now_s, "prices": {"binance": 47600.0}}}, now_ts=now_s, pack_no=1)
+
+        con2 = _store.connect(str(pathlib.Path(td) / "dl2.db"))
+        _store.put_snapshot(con2, now_s - 24 * 3600, {"spot": 48000.0})
+        md_exact, _ = _pack.build(con2, {"live-spot": {"ts": now_s, "prices": {"binance": 47600.0}}}, now_ts=now_s, pack_no=2)
+        con.close()
+        con2.close()
+        assert "## PACK SNAPSHOT DELTA (27.8h window)" in md_wide, "Expected dynamic window heading for 27.8h delta"
+        assert "## 24H DELTA · trajectory vs. prior stored pack" in md_exact, "Expected standard 24H DELTA heading for 24.0h"
+
+
+def test_live_spot_parity_bs25d_and_continuous_cb_prem():
+    """Verify live-spot SMA200/EMA21/realised parity, NONE_ABOVE_FLOOR label, BS 25d strikes, and continuous 1H CB premium."""
+    import compute as _compute
+    import pack as _pack
+    import store as _store
+
+    put_k, call_k = _compute.bs_25d_strikes(50000.0, 70.0, 14.0)
+    assert put_k is not None and call_k is not None and 42000.0 < put_k < 50000.0 < call_k < 58000.0, (put_k, call_k)
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "cb1h.db"))
+        base_d = 1796860800 - 220 * 86400
+        d1_bars = []
+        for i in range(220):
+            ts = base_d + i * 86400
+            px = 62000.0 if i < 200 else 50000.0
+            if i == 190:
+                px_l = 40800.0
+            else:
+                px_l = px - 300.0
+            d1_bars.append((ts, px, px + 300.0, px_l, px, 1000.0, px * 1000.0, 500.0))
+        _store.put_klines(con, "binance", "BTCUSDT", "1Dutc", d1_bars)
+
+        now_s = d1_bars[-1][0] + 86400 + 3600
+        h1_b, h1_cb = [], []
+        for i in range(48):
+            ts = (now_s - (48 - i) * 3600) // 3600 * 3600
+            h1_b.append((ts, 48000.0, 48100.0, 47900.0, 48000.0, 100.0, 4800000.0, 50.0))
+            h1_cb.append((ts, 47952.0, 48052.0, 47852.0, 47952.0, 80.0, 3836160.0, 0.0))  # -10 bps
+        _store.put_klines(con, "binance", "BTCUSDT", "1H", h1_b)
+        _store.put_klines(con, "coinbase", "BTC-USD", "1H", h1_cb)
+        _store.put_onchain(con, "PriceUSD", [(d1_bars[-1][0], 50000.0)])
+        _store.put_onchain(con, "CapMVRVCur", [(d1_bars[-1][0], 1.0)])
+
+        extras = {"live-spot": {"ts": now_s, "prices": {"binance": 47500.0, "coinbase": 47452.5}}}
+        md_txt, meta = _pack.build(con, extras=extras, now_ts=now_s, pack_no=1)
+        con.close()
+
+        d1m = meta["metrics"]["structure"]["d1"]
+        assert d1m["live_dist_sma200_pct"] is not None and d1m["live_dist_ema21_pct"] is not None
+        assert d1m["swing_levels_7bar"]["lower_level_status"] == "NONE_ABOVE_FLOOR"
+        assert "NONE_ABOVE_FLOOR" in md_txt
+        oc = meta["metrics"]["onchain"]
+        assert oc["live_spot_to_realised_ratio"] == 0.95 and oc["live_spot_vs_realised_pct"] == -5.0
+        sf = meta["metrics"]["spot_flow"]
+        assert sf["coinbase_premium_rolling_method"] == "closed_1h_klines"
+        assert abs(sf["coinbase_premium_24h_avg_bps"] - (-10.0)) < 0.05
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

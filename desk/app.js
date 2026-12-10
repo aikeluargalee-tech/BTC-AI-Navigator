@@ -1112,16 +1112,24 @@
         const msg = document.getElementById("aiCopyMsg");
         if (msg) msg.textContent = tr("copied", "Copied! Paste into your AI chat for deep analysis.");
       };
+      const fallbackCopy = () => {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = txt;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          const ok = document.execCommand("copy");
+          ta.remove();
+          if (ok) showCopied();
+        } catch (_) {}
+      };
       if (navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(txt).then(showCopied).catch(() => {});
+        navigator.clipboard.writeText(txt).then(showCopied).catch(fallbackCopy);
       } else {
-        const ta = document.createElement("textarea");
-        ta.value = txt;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-        showCopied();
+        fallbackCopy();
       }
       return;
     }

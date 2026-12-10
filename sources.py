@@ -321,6 +321,17 @@ def _filter_closed_okx_perp_taker(raw_rows, now_s):
     return out
 
 
+def _filter_closed_okx_4h_oi(raw_rows, now_s):
+    """Filter OKX 4H OI history to strictly closed 4h bars (ts + 14400 <= now_s), oldest -> newest."""
+    out = []
+    for r in reversed(raw_rows or []):
+        ts_s = _ms(r[0])
+        if ts_s + 14400 > now_s:
+            continue
+        out.append((ts_s, float(r[2]), float(r[3])))
+    return out
+
+
 def okx_derivs(con):
     """OKX funding (+100 historical 8h samples), OI (+4H history), perp basis, perp taker flow, top-trader L/S."""
     from store import put_funding_many, put_oi_many, put_perp_taker
@@ -378,12 +389,18 @@ def okx_derivs(con):
     except Exception as e:
         notes.append(f"oi-cur: {type(e).__name__}")
 
-    # 4H OI history (for 4H & 24H OI delta immediately)
+    # 4H OI history (strictly closed 4h bars for 4H & 24H OI delta)
     try:
         oh = _get("https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=4H&limit=30")["data"]
-        # [ts_ms, oi_contracts, oi_btc, oi_usd], newest first
-        oh_rows = [(min(_ms(r[0]), now_s), float(r[2]), float(r[3])) for r in reversed(oh)]
-        put_oi_many(con, "okx", "BTC-USDT-SWAP-4H", oh_rows)
+        # [ts_ms, oi_contracts, oi_btc, oi_usd], newest first; drop any bar whose 4h window has not closed yet
+        oh_rows = _filter_closed_okx_4h_oi(oh, now_s)
+        con.execute(
+            "DELETE FROM open_interest WHERE venue='okx' AND symbol='BTC-USDT-SWAP-4H' AND ts + 14400 > ?",
+            (now_s,),
+        )
+        con.commit()
+        if oh_rows:
+            put_oi_many(con, "okx", "BTC-USDT-SWAP-4H", oh_rows)
         if len(oh_rows) >= 2:
             extra["oi_4h_delta_btc"] = oh_rows[-1][1] - oh_rows[-2][1]
             extra["oi_4h_delta_pct"] = (oh_rows[-1][1] / oh_rows[-2][1] - 1.0) * 100.0 if oh_rows[-2][1] else None
@@ -498,12 +515,33 @@ def deribit_derivs(con):
                         break
                 except ValueError:
                     continue
+            import compute as _C
             near_rows = [r for r in rows if r["instrument_name"].split("-")[1] == near]
             atm = min(near_rows, key=lambda r: abs(r["strike"] - spot))
-            put_w = min(near_rows, key=lambda r: abs(r["strike"] - spot * 0.75) + (0 if r["instrument_name"].endswith("P") else 1e9))
-            call_w = min(near_rows, key=lambda r: abs(r["strike"] - spot * 1.25) + (0 if r["instrument_name"].endswith("C") else 1e9))
-            extra["atm_iv"] = float(atm["mark_iv"])
-            extra["wing_skew"] = float(put_w["mark_iv"]) - float(call_w["mark_iv"])
+            atm_iv = float(atm["mark_iv"])
+            extra["atm_iv"] = atm_iv
+            put_target, call_target = _C.bs_25d_strikes(spot, atm_iv, near_dte)
+            skew_method = "approx_25d_bs"
+            if put_target is None or call_target is None:
+                put_target, call_target = spot * 0.85, spot * 1.15
+                skew_method = "fixed_15pct_fallback"
+            puts_pool = [r for r in near_rows if r["instrument_name"].endswith("P") and (r.get("open_interest") or 0) > 0]
+            if not puts_pool:
+                puts_pool = [r for r in near_rows if r["instrument_name"].endswith("P")]
+            calls_pool = [r for r in near_rows if r["instrument_name"].endswith("C") and (r.get("open_interest") or 0) > 0]
+            if not calls_pool:
+                calls_pool = [r for r in near_rows if r["instrument_name"].endswith("C")]
+            if puts_pool and calls_pool:
+                put_w = min(puts_pool, key=lambda r: abs(r["strike"] - put_target))
+                call_w = min(calls_pool, key=lambda r: abs(r["strike"] - call_target))
+                extra["wing_skew"] = float(put_w["mark_iv"]) - float(call_w["mark_iv"])
+                extra["skew_method"] = skew_method
+                extra["skew_put_strike"] = float(put_w["strike"])
+                extra["skew_put_iv"] = float(put_w["mark_iv"])
+                extra["skew_put_oi"] = float(put_w.get("open_interest") or 0.0)
+                extra["skew_call_strike"] = float(call_w["strike"])
+                extra["skew_call_iv"] = float(call_w["mark_iv"])
+                extra["skew_call_oi"] = float(call_w.get("open_interest") or 0.0)
             extra["oi_contracts"] = total_oi_contracts
             extra["expiry"] = near
             if near_dte is not None:
@@ -806,9 +844,20 @@ def yahoo_macro(con):
             if clean:
                 put_macro(con, sid, clean)
                 got += 1
-                meta_t = int((res.get("meta") or {}).get("regularMarketTime") or clean[-1][0])
-                stamp = max(stamp, min(meta_t, int(time.time())))
-                latest_meta[sid] = {"ts": meta_t, "val": clean[-1][1]}
+                meta_obj = res.get("meta") or {}
+                meta_t = int(meta_obj.get("regularMarketTime") or clean[-1][0])
+                reg_period = ((meta_obj.get("currentTradingPeriod") or {}).get("regular") or {})
+                reg_start = int(reg_period.get("start") or 0)
+                reg_end = int(reg_period.get("end") or 0)
+                now_yf = int(time.time())
+                provisional = bool(reg_start and reg_end and reg_start <= now_yf < reg_end and reg_start <= meta_t <= reg_end)
+                stamp = max(stamp, min(meta_t, now_yf))
+                latest_meta[sid] = {
+                    "ts": meta_t,
+                    "val": clean[-1][1],
+                    "provisional": provisional,
+                    "last_day_ts": int(clean[-1][0]),
+                }
             else:
                 fails.append(f"{sid}: empty")
         except Exception as e:

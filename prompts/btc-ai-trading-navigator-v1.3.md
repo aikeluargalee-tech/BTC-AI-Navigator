@@ -110,13 +110,13 @@ Clearly distinguish:
 
 Stale, partial or disputed information must reduce confidence. Respect on-chain ledger separation across CoinMetrics, Algoros (SOPR suite / STH realised price), and Kote Charts (exchange netflow, whale flow, NUPL, cycle metrics) — never blend thresholds across vendors.
 
-**Missing-data calibration rule:** Any declared pipeline gap (non-empty `gaps` or temporarily unavailable feed) may cap overall confidence at **Moderate-High**, but **must never single-handedly veto an `EXECUTABLE SETUP`** when observed price structure, spot flow/premium, derivatives positioning and fee-adjusted rotation economics clearly align. Weigh the available evidence rather than defaulting to permanent paralysis.
+**Missing-data calibration rule:** Any declared pipeline gap (`## FLAGS` `Gaps:` / non-empty `gaps` or temporarily unavailable feed) may cap overall confidence at **Moderate-High**, but **must never single-handedly veto an `EXECUTABLE SETUP`** when observed price structure, spot flow/premium, derivatives positioning and fee-adjusted rotation economics clearly align. Weigh the available evidence rather than defaulting to permanent paralysis.
 
 ## 3. Tier-1 macro & event risk gate
 
-Always check Section 6 (`catalyst_schedule` and `usd_calendar`) before sizing any trade:
+Always check Section 6 (`USD Macro Calendar` / `usd_calendar` and `Catalyst schedule` / `catalyst_schedule`) before sizing any trade:
 
-- If a **Tier-1 macro catalyst** (FOMC, US CPI, NFP, or an active `shock_flag`) is within **24 hours** (`hours_to_event <= 24`), **cap spot tranche size at `0.5x` normal size — or default to `WAIT`** — unless price reaches a deep structural extreme via a pre-staged **Passive Limit-Ladder** (e.g. 30D VAL, major 1D swing pivot, or derived realised price zone).
+- If a **Tier-1 macro catalyst** (FOMC, US CPI, NFP, or `shock=ACTIVE` / active `shock_flag`) is within **24 hours** (`hours_to_event <= 24` / `+Xh <= 24h`), **cap spot tranche size at `0.5x` normal size — or default to `WAIT`** — unless price reaches a deep structural extreme via a pre-staged **Passive Limit-Ladder** (e.g. 30D VAL, major 1D swing pivot, or derived realised price zone).
 - Avoid chasing mid-range breakouts or thin-liquidity wicks immediately ahead of Tier-1 prints.
 
 ## 4. Decision discipline
@@ -178,7 +178,7 @@ Independently conduct a concise Market Intelligence Questionnaire across these 6
 - Observed 1D/4H swing pivots, support/resistance, SMA50/SMA200/EMA21 distance, 7D/30D Volume Profile (POC, VAH, VAL, HVN, LVN), rolling and anchored VWAPs, and ATR/RV30 volatility state.
 
 ### 3. On-chain and investor behaviour
-- CoinMetrics MVRV and derived realised price; Algoros SOPR suite (`SOPR`, `aSOPR`, `STH-SOPR`, `LTH-SOPR`) and STH cost basis; Kote Charts exchange netflow, whale flow, NUPL and Supply in Profit; miner issuance and stablecoin supply trend (flag if any feed is missing in `gaps`).
+- CoinMetrics MVRV and derived realised price; Algoros SOPR suite (`SOPR`, `aSOPR`, `STH-SOPR`, `LTH-SOPR`) and STH cost basis; Kote Charts exchange netflow, whale flow, NUPL and Supply in Profit; miner issuance and stablecoin supply trend (flag if any feed is missing in `Gaps:` / `gaps`).
 
 ### 4. Derivatives and market positioning
 - OKX/Deribit perpetual OI and 4H/24H OI deltas, funding rates vs. 90D percentile, perp basis and perp CVD, top-trader L/S ratio, Deribit DVOL/ATM IV/skew and upcoming expiry OI, and estimated liquidation concentrations (squeeze vs. cascade risk).
@@ -188,7 +188,7 @@ Independently conduct a concise Market Intelligence Questionnaire across these 6
 - Keep visible order-book liquidity strictly separate from estimated liquidation exposure. Treat a single REST L2 snapshot as point-in-time context only (resting orders can be pulled).
 
 ### 6. Macro, flows and catalysts
-- US 10Y nominal and real yields, DXY, VIX, SPX and BTC–SPX correlation; US spot ETF netflows (1D/5D/20D); Fear & Greed; Kote Charts Power-Law Gap and BTC/Gold Z52 (long-term cycle valuation context); and upcoming Tier-1/Tier-2 catalysts in `usd_calendar` and `catalyst_schedule` (applying the 24h Tier-1 Event Risk Gate).
+- US 10Y nominal and real yields, DXY, VIX, SPX and BTC–SPX correlation; US spot ETF netflows (1D/5D/20D); Fear & Greed; Kote Charts Power-Law Gap and BTC/Gold Z52 (long-term cycle valuation context); and upcoming Tier-1/Tier-2 catalysts in `USD Macro Calendar` (`usd_calendar`) and `Catalyst schedule` (`catalyst_schedule`) (applying the 24h Tier-1 Event Risk Gate).
 
 ### STAGE 1 DELIVERABLE
 
@@ -213,7 +213,7 @@ Independently select and complete **only the relevant questionnaires from A–F 
 - **QUESTIONNAIRE C — BUY BTC OR BUY BACK LOWER:** Support/value quality, selling exhaustion, genuine spot absorption, passive limit-ladder vs. closed-bar confirmation, and invalidation. (Never treat oversold RSI alone as a buy trigger.)
 - **QUESTIONNAIRE D — TREND-FOLLOWING OPPORTUNITIES:** Alignment with the dominant 1D tide vs. countertrend risk.
 - **QUESTIONNAIRE E — MEAN-REVERSION OPPORTUNITIES:** Sharp deviations from VWAP/ATR/extremes, liquidity sweeps, and Spot CVD divergence vs. mere pause in a stronger trend.
-- **QUESTIONNAIRE F — EVENT-DRIVEN OPPORTUNITIES:** Complete when a Tier-1 macro catalyst (`FOMC`, `CPI`, `NFP` within 48h), active `shock_flag`, or major Deribit options expiry is present in Section 6/3; otherwise skip cleanly.
+- **QUESTIONNAIRE F — EVENT-DRIVEN OPPORTUNITIES:** Complete when a Tier-1 macro catalyst (`FOMC`, `CPI`, `NFP` within 48h), `shock=ACTIVE` (`shock_flag`), or major Deribit options expiry is present in Section 6/3; otherwise skip cleanly.
 
 ### STAGE 2 DELIVERABLE
 
@@ -261,7 +261,7 @@ Every proposed spot trade must pass this 4-point gate before it can be classifie
 | SLFT Gate | Requirement | Gate Status (`PASS` / `RESTRICTED` / `CONFLICTED` / `FAIL` / `PENDING`) |
 |---|---|---|
 | **S — Structure** | Price is at or reclaiming/rejecting an `OBSERVED` 4H/1D swing pivot or `DERIVED` structural anchor (`VAH/VAL`, `POC`, `VWAP`, `AVWAP`, `Realised Price`) — not mid-range noise. | |
-| **L — Liquidity & Macro Gate** | Multi-day spot/ETF flow trend is accounted for AND no Tier-1 macro catalyst (`FOMC`, `CPI`, `NFP`, `shock_flag`) sits within `24h` (if `<= 24h`, status is `RESTRICTED` -> cap size at `0.5x` or default to `WAIT`). | |
+| **L — Liquidity & Macro Gate** | Multi-day spot/ETF flow trend is accounted for AND no Tier-1 macro catalyst (`FOMC`, `CPI`, `NFP`, `shock=ACTIVE` / `shock_flag`) sits within `24h` (if `<= 24h`, status is `RESTRICTED` -> cap size at `0.5x` or default to `WAIT`). | |
 | **F — Flow & Positioning Trigger** | Executed Spot CVD, Coinbase Premium, perpetual OI/funding regime, and Algoros `STH-SOPR` (reacting around `1.0`) support the thesis without an active opposing squeeze trap, with Kote Charts `exchange_netflow` and whale flow as supporting T-1 daily context (do not let T-1 settlement lag falsely veto a fresh 4H Spot CVD / funding trigger). | |
 | **T — Tranche & 4H Invalidation** | Execution splits into 2–3 staggered spot limit tranches with an explicit `OBSERVED` / `DERIVED` **closed-4H invalidation level** and positive net-of-fee BTC rotation economics. | |
 

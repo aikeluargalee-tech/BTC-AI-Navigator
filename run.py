@@ -42,6 +42,7 @@ def collect_all(con):
         ("klines-1D", lambda c: sources.klines_with_failover(c, "1Dutc")),
         ("klines-4H", lambda c: sources.klines_with_failover(c, "4H")),
         ("klines-1H", lambda c: sources.klines_with_failover(c, "1H")),
+        ("coinbase-1H", lambda c: sources.coinbase_klines(c, 3600, "1H", 300)),
         ("live-spot", sources.live_spot_venues),
         ("order-books", sources.order_books),
         ("okx-derivs", sources.okx_derivs),

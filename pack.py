@@ -21,8 +21,8 @@ TOLERANCE_H = {
     "spot_flow": 2.0,
     "derivs": 2.0,
     "onchain": 72.0,  # CoinMetrics daily settles T-1/T-2 across split metrics; stamp uses oldest pillar
-    "flows": 56.0,    # DefiLlama daily + US ETF trading-day cadence
-    "macro": 96.0,    # covers US weekends / holidays cleanly
+    "flows": 120.0,   # covers US 3-day holiday weekends + T+1 ETF settlement with min() pillar stamp
+    "macro": 144.0,   # covers FRED 1-2 business-day lag across long weekends with min() pillar stamp
 }
 
 
@@ -304,12 +304,17 @@ def build(con, extras=None, now_ts=None, pack_no=1):
 
         s1_lines.append(f"- Primary closed-bar venue: {d1_src[0]} {d1_src[1]} (stored: {len(d1)} 1D / {len(h4)} 4H / {len(h1)} 1H bars)")
         s1_lines.append(f"- Last closed 1D close: ${last_1d[4]:,.2f} · bar {dual(last_1d[0])}")
-        dist200 = dist21 = None
+        dist200 = dist21 = live_dist200 = live_dist21 = None
         if sma50 and sma200 and ema21:
             dist200 = (last_1d[4] / sma200 - 1.0) * 100.0
             dist21 = (last_1d[4] / ema21 - 1.0) * 100.0
             s1_lines.append(f"- SMA50 / SMA200 / EMA21 (1D): ${sma50:,.2f} / ${sma200:,.2f} / ${ema21:,.2f}")
-            s1_lines.append(f"- Distance to SMA200 / EMA21 (1D): {fmt_signed(dist200, 2, '%')} / {fmt_signed(dist21, 2, '%')}")
+            dist_line = f"- Distance to SMA200 / EMA21 (1D close): {fmt_signed(dist200, 2, '%')} / {fmt_signed(dist21, 2, '%')}"
+            if live_spot_ref:
+                live_dist200 = (live_spot_ref / sma200 - 1.0) * 100.0
+                live_dist21 = (live_spot_ref / ema21 - 1.0) * 100.0
+                dist_line += f" · live spot: {fmt_signed(live_dist200, 2, '%')} / {fmt_signed(live_dist21, 2, '%')}"
+            s1_lines.append(dist_line)
         atr1d_pct = None
         if atr1d is not None and adx1d is not None and rsi1d is not None:
             atr1d_pct = (atr1d / last_1d[4]) * 100.0 if last_1d[4] else 0.0
@@ -337,9 +342,18 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         sl7 = C.swing_levels_7bar(d1, last_1d[4], lookback=120, floor_lookback=45, left_right=3)
         def _piv7(p):
             return {"ts": int(p[0]), "date": ymd(p[0]), "price": _num(p[1], 2)} if p else None
+        lower_status = None
         if sl7:
             up_s = f"${sl7['upper_level'][1]:,.2f} ({ymd(sl7['upper_level'][0])})" if sl7["upper_level"] else "NONE"
-            lo_s = f"${sl7['lower_level'][1]:,.2f} ({ymd(sl7['lower_level'][0])})" if sl7["lower_level"] else "NONE_BELOW_CLOSE"
+            if sl7["lower_level"]:
+                lo_s = f"${sl7['lower_level'][1]:,.2f} ({ymd(sl7['lower_level'][0])})"
+                lower_status = "OK"
+            elif sl7["structural_floor"] and sl7["structural_floor"][1] < last_1d[4]:
+                lo_s = f"NONE_ABOVE_FLOOR (floor ${sl7['structural_floor'][1]:,.2f} is nearest 7-bar low)"
+                lower_status = "NONE_ABOVE_FLOOR"
+            else:
+                lo_s = "NONE_BELOW_CLOSE"
+                lower_status = "NONE_BELOW_CLOSE"
             fl_s = f"${sl7['structural_floor'][1]:,.2f} ({ymd(sl7['structural_floor'][0])})" if sl7["structural_floor"] else "NONE"
             s1_lines.append(f"- 7-bar 1D fractal levels (L=3/R=3, 120d lookback): upper {up_s} · lower {lo_s} · 45d structural floor {fl_s}")
 
@@ -351,6 +365,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "ema21": _num(ema21, 2),
             "dist_sma200_pct": _num(dist200, 2),
             "dist_ema21_pct": _num(dist21, 2),
+            "live_dist_sma200_pct": _num(live_dist200, 2),
+            "live_dist_ema21_pct": _num(live_dist21, 2),
             "atr14": _num(atr1d, 2),
             "atr14_pct": _num(atr1d_pct, 2),
             "adx14": _num(adx1d, 1),
@@ -369,6 +385,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
                     "method": "7-bar closed 1D fractal (L=3, R=3, 120d lookback)",
                     "upper_level": _piv7(sl7["upper_level"]),
                     "lower_level": _piv7(sl7["lower_level"]),
+                    "lower_level_status": lower_status,
                     "structural_floor": _piv7(sl7["structural_floor"]),
                     "swing_highs": [_piv7(p) for p in sl7["swing_highs"]],
                     "swing_lows": [_piv7(p) for p in sl7["swing_lows"]],
@@ -526,6 +543,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     cb_7d_avg = None
     cb_24h_n = 0
     cb_7d_n = 0
+    cb_roll_method = None
+    b_h1 = S.get_klines(con, "binance", "BTCUSDT", "1H")
+    cb_h1 = S.get_klines(con, "coinbase", "BTC-USD", "1H")
     if prices:
         vals = list(prices.values())
         spread_pct = (max(vals) - min(vals)) / min(vals) * 100.0 if min(vals) > 0 else 0.0
@@ -538,37 +558,53 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             prem_usd = prices["coinbase"] - prices[ref_k]
             cb_prem_bps = (prem_usd / prices[ref_k]) * 10000.0 if prices[ref_k] else 0.0
             s2_lines.append(f"- Coinbase premium (Coinbase USD vs {ref_k} USDT, live): {fmt_signed(prem_usd, 2, ' USD')} ({fmt_signed(cb_prem_bps, 2, ' bps')})")
-            # Rolling 24H / 7D Coinbase premium average (hourly-bucketed so clustered runs do not double-weight)
-            snaps_7d = S.get_snapshots(con, now_ts - 7 * 86400)
-            hourly_7d = {}
-            hourly_24h = {}
-            for t, d in snaps_7d:
-                v = d.get("cb_prem_bps")
-                if v is None or t > now_ts:
-                    continue
-                hk = int(t) // 3600
-                hourly_7d[hk] = float(v)
-                if t >= now_ts - 86400:
-                    hourly_24h[hk] = float(v)
-            cur_hk = int(now_ts) // 3600
-            hourly_7d[cur_hk] = float(cb_prem_bps)
-            hourly_24h[cur_hk] = float(cb_prem_bps)
-            cb_24h_n = len(hourly_24h)
-            cb_7d_n = len(hourly_7d)
-            roll_parts = []
-            if cb_24h_n >= 4:
-                cb_24h_avg = sum(hourly_24h.values()) / cb_24h_n
-                roll_parts.append(f"24H avg {fmt_signed(cb_24h_avg, 2, ' bps')} ({cb_24h_n}h snaps)")
-            if cb_7d_n >= 24:
-                cb_7d_avg = sum(hourly_7d.values()) / cb_7d_n
-                roll_parts.append(f"7D avg {fmt_signed(cb_7d_avg, 2, ' bps')} ({cb_7d_n}h snaps)")
-            if roll_parts:
-                s2_lines.append("- Coinbase premium rolling (DERIVED hourly-bucketed snapshots): " + " · ".join(roll_parts))
+            # Prefer continuous closed 1H Coinbase vs Binance klines when available (>=24 matched hours)
+            b_1h_map = {int(b[0]): b[4] for b in b_h1 if b[4] and b[4] > 0}
+            cb_1h_map = {int(b[0]): b[4] for b in cb_h1 if b[4] and b[4] > 0}
+            common_1h = sorted(set(b_1h_map) & set(cb_1h_map))
+            if len(common_1h) >= 24 and (now_ts - common_1h[-1]) <= 6 * 3600:
+                cb_roll_method = "closed_1h_klines"
+                prems_1h = [((cb_1h_map[t] / b_1h_map[t]) - 1.0) * 10000.0 for t in common_1h]
+                cb_24h_n = 24
+                cb_24h_avg = sum(prems_1h[-24:]) / 24.0
+                roll_parts = [f"24H avg {fmt_signed(cb_24h_avg, 2, ' bps')} (24/24h closed 1H)"]
+                cb_7d_w = prems_1h[-168:]
+                cb_7d_n = len(cb_7d_w)
+                cb_7d_avg = sum(cb_7d_w) / cb_7d_n
+                roll_parts.append(f"7D avg {fmt_signed(cb_7d_avg, 2, ' bps')} ({cb_7d_n}/168h closed 1H)")
+                s2_lines.append("- Coinbase premium rolling (DERIVED continuous closed 1H klines): " + " · ".join(roll_parts))
+            else:
+                cb_roll_method = "hourly_snapshots"
+                # Fallback: rolling 24H / 7D Coinbase premium average (hourly-bucketed snapshots)
+                snaps_7d = S.get_snapshots(con, now_ts - 7 * 86400)
+                hourly_7d = {}
+                hourly_24h = {}
+                for t, d in snaps_7d:
+                    v = d.get("cb_prem_bps")
+                    if v is None or t > now_ts:
+                        continue
+                    hk = int(t) // 3600
+                    hourly_7d[hk] = float(v)
+                    if t >= now_ts - 86400:
+                        hourly_24h[hk] = float(v)
+                cur_hk = int(now_ts) // 3600
+                hourly_7d[cur_hk] = float(cb_prem_bps)
+                hourly_24h[cur_hk] = float(cb_prem_bps)
+                cb_24h_n = len(hourly_24h)
+                cb_7d_n = len(hourly_7d)
+                roll_parts = []
+                if cb_24h_n >= 4:
+                    cb_24h_avg = sum(hourly_24h.values()) / cb_24h_n
+                    roll_parts.append(f"24H avg {fmt_signed(cb_24h_avg, 2, ' bps')} ({cb_24h_n}h snaps)")
+                if cb_7d_n >= 24:
+                    cb_7d_avg = sum(hourly_7d.values()) / cb_7d_n
+                    roll_parts.append(f"7D avg {fmt_signed(cb_7d_avg, 2, ' bps')} ({cb_7d_n}h snaps)")
+                if roll_parts:
+                    s2_lines.append("- Coinbase premium rolling (DERIVED hourly-bucketed snapshots): " + " · ".join(roll_parts))
     else:
         s2_lines.append("- Live spot venues: UNAVAILABLE — live ticker fetch did not return prices")
 
     # Executed Spot CVD & Taker Buy Ratio from Binance Vision closed klines
-    b_h1 = S.get_klines(con, "binance", "BTCUSDT", "1H")
     b_d1 = S.get_klines(con, "binance", "BTCUSDT", "1Dutc")
     cvd_24h = C.spot_cvd(b_h1, 24)
     cvd_7d = C.spot_cvd(b_h1, 168)
@@ -641,6 +677,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "coinbase_premium_7d_avg_bps": _num(cb_7d_avg, 2),
         "coinbase_premium_24h_samples": cb_24h_n if prices and cb_prem_bps is not None else 0,
         "coinbase_premium_7d_samples": cb_7d_n if prices and cb_prem_bps is not None else 0,
+        "coinbase_premium_rolling_method": cb_roll_method,
         "spot_cvd_btc": {"24h": _num(cvd_24h, 2), "7d": _num(cvd_7d, 2), "30d": _num(cvd_30d, 2)},
         "last_1d_taker_buy_ratio_pct": _num(tbr, 2),
         "last_1d_net_taker_btc": _num(net_1d, 2),
@@ -663,7 +700,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         dfr = der_ex["perp_funding_8h_pct"]
         f_parts.append(f"Deribit {fmt_signed(dfr, 4, '%')} (ann {fmt_signed(dfr * 3 * 365, 1, '%')})")
     if cmc_ex.get("cmc_funding_avg_pct") is not None:
-        f_parts.append(f"CMC market avg {fmt_signed(cmc_ex['cmc_funding_avg_pct'], 4, '%')}")
+        f_parts.append(f"CMC all-crypto avg (mcap >= $50M) {fmt_signed(cmc_ex['cmc_funding_avg_pct'], 4, '%')}")
     if f_parts:
         s3_lines.append("- Funding rate (8h): " + " · ".join(f_parts))
     else:
@@ -731,10 +768,17 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         s3_lines.append(f"- Deribit DVOL (30d implied vol): {der_ex['dvol']:.2f}%{pct_s}{vp_s}")
     if der_ex.get("atm_iv") is not None:
         dte_s = f" · {der_ex['dte']:.1f} DTE" if der_ex.get("dte") is not None else ""
+        if der_ex.get("skew_put_strike") and der_ex.get("skew_call_strike"):
+            skew_txt = (
+                f"25d approx skew (P ${der_ex['skew_put_strike']:,.0f} [OI {der_ex.get('skew_put_oi', 0):,.0f}] − "
+                f"C ${der_ex['skew_call_strike']:,.0f} [OI {der_ex.get('skew_call_oi', 0):,.0f}]): "
+                f"{fmt_signed(der_ex['wing_skew'], 1, ' vol pts')}"
+            )
+        else:
+            skew_txt = f"wing IV spread (0.75x put − 1.25x call): {fmt_signed(der_ex['wing_skew'], 1, ' vol pts')}"
         s3_lines.append(
             f"- Deribit options ({der_ex.get('expiry', '?')}{dte_s}, >=7 DTE target): ATM IV {der_ex['atm_iv']:.1f}% · "
-            f"wing IV spread (0.75x put − 1.25x call, not delta-based): {fmt_signed(der_ex['wing_skew'], 1, ' vol pts')} · "
-            f"total option OI {der_ex['oi_contracts']:,.0f} contracts"
+            f"{skew_txt} · total option OI {der_ex['oi_contracts']:,.0f} contracts"
         )
     if der_ex.get("upcoming_expiries"):
         up_s = " · ".join(f"{ex} ({dte:.1f}d): {oi:,d}" for ex, dte, oi in der_ex["upcoming_expiries"])
@@ -742,18 +786,18 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         lg_s = f" | largest overall: {lg[0]} ({lg[1]:.1f}d, {lg[2]:,d} contracts)" if lg and lg[1] is not None else ""
         s3_lines.append(f"- Upcoming Deribit option expiries (next 14D OI contracts): {up_s}{lg_s}")
 
-    # Liquidations (ESTIMATED — CoinMarketCap aggregate, strictly separate from visible L2 order book)
+    # Liquidations (ESTIMATED — CoinMarketCap market-wide aggregate, strictly separate from visible L2 order book)
     if cmc_ex.get("liq_total") is not None and cmc_ex["liq_total"] > 0:
         lt = cmc_ex["liq_total"]
         ll = cmc_ex.get("liq_longs", 0.0)
         ls = cmc_ex.get("liq_shorts", 0.0)
         lchg = cmc_ex.get("liq_chg_24h", 0.0)
         s3_lines.append(
-            f"- Liquidations 24H (ESTIMATED CMC aggregate): {fmt_usd(lt, 1)} "
+            f"- All-Crypto Liquidations 24H (ESTIMATED CMC market-wide, NOT BTC-only): {fmt_usd(lt, 1)} "
             f"(longs {fmt_usd(ll, 1)} / {ll / lt * 100.0:.0f}% · shorts {fmt_usd(ls, 1)} · 24H {fmt_signed(lchg, 1, '%')})"
         )
     else:
-        s3_lines.append("- Liquidations 24H: UNAVAILABLE — CMC summary endpoint failed")
+        s3_lines.append("- All-Crypto Liquidations 24H: UNAVAILABLE — CMC summary endpoint failed")
 
     if cmc_ex.get("liq_est_above_24h") or cmc_ex.get("liq_est_below_24h"):
         parts = []
@@ -778,6 +822,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "okx": _num(okx_ex.get("funding_pct"), 6),
             "deribit": _num(der_ex.get("perp_funding_8h_pct"), 6),
             "cmc_avg": _num(cmc_ex.get("cmc_funding_avg_pct"), 6),
+            "cmc_avg_scope": "all_crypto_mcap_gte_50m",
         },
         "okx_funding_percentile_90d": _num(pct_f, 1),
         "okx_funding_samples": len(okx_f_hist),
@@ -811,6 +856,13 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "dte": _num(der_ex.get("dte"), 1),
             "atm_iv": _num(der_ex.get("atm_iv"), 2),
             "wing_skew": _num(der_ex.get("wing_skew"), 2),
+            "skew_method": der_ex.get("skew_method"),
+            "skew_put_strike": _num(der_ex.get("skew_put_strike"), 2),
+            "skew_put_iv": _num(der_ex.get("skew_put_iv"), 2),
+            "skew_put_oi": _num(der_ex.get("skew_put_oi"), 1),
+            "skew_call_strike": _num(der_ex.get("skew_call_strike"), 2),
+            "skew_call_iv": _num(der_ex.get("skew_call_iv"), 2),
+            "skew_call_oi": _num(der_ex.get("skew_call_oi"), 1),
             "total_oi_contracts": _num(der_ex.get("oi_contracts"), 0),
             "upcoming_expiries": [
                 {"expiry": ex, "dte": _num(dte, 1), "oi_contracts": int(oi)}
@@ -823,6 +875,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             ),
         },
         "liquidations_estimated_cmc": {
+            "scope": "all_crypto",
             "total_24h_usd": _num(cmc_ex.get("liq_total"), 2) if cmc_ex.get("liq_total") and cmc_ex["liq_total"] > 0 else None,
             "longs_24h_usd": _num(cmc_ex.get("liq_longs"), 2) if cmc_ex.get("liq_total") and cmc_ex["liq_total"] > 0 else None,
             "shorts_24h_usd": _num(cmc_ex.get("liq_shorts"), 2) if cmc_ex.get("liq_total") and cmc_ex["liq_total"] > 0 else None,
@@ -843,7 +896,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     cm_stamps = [s[-1][0] for s in (cm_price, cm_mvrv, cm_adr, cm_iss) if s]
     s4_stamp = min(cm_stamps) if cm_stamps else 0
 
-    p30 = m30 = rp = rp_mult = rp_ts = a30 = i30 = None
+    p30 = m30 = rp = rp_mult = live_rp_mult = live_rp_pct = rp_ts = a30 = i30 = None
     if cm_price:
         p30 = C.pct_change(cm_price, 30)
         s4_lines.append(f"- Price (CoinMetrics 1D, as of {ymd(cm_price[-1][0])}): ${cm_price[-1][1]:,.2f}" + (f" · 30d {fmt_signed(p30, 1, '%')}" if p30 is not None else ""))
@@ -859,7 +912,12 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             rp = price_by_ts[rp_ts] / mvrv_by_ts[rp_ts]
             rp_mult = price_by_ts[rp_ts] / rp
             s4_lines.append(f"- Realised price: ${rp:,.2f} (DERIVED: {ymd(rp_ts)} CoinMetrics close / MVRV — realised cap itself is not in free tier)")
-            s4_lines.append(f"- Price / derived realised: {rp_mult:.2f}x (same-day {ymd(rp_ts)} basis)")
+            if live_spot_ref and rp > 0:
+                live_rp_mult = live_spot_ref / rp
+                live_rp_pct = (live_spot_ref / rp - 1.0) * 100.0
+                s4_lines.append(f"- Live spot / derived realised: {live_rp_mult:.2f}x ({fmt_signed(live_rp_pct, 2, '%')}) (vs {ymd(rp_ts)} derived realised ${rp:,.2f})")
+            else:
+                s4_lines.append(f"- Price / derived realised: {rp_mult:.2f}x (same-day {ymd(rp_ts)} basis)")
     if cm_adr:
         a30 = C.pct_change(cm_adr, 30)
         s4_lines.append(f"- Active addresses: {cm_adr[-1][1]:,.0f}" + (f" · 30d {fmt_signed(a30, 1, '%')}" if a30 is not None else ""))
@@ -989,8 +1047,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         s4_lines.append(f"- History in store: {len(cm_mvrv)} daily rows (CoinMetrics settles ~T-1 day)")
 
     st4, ah4 = _section_status("onchain", s4_stamp, bool(cm_mvrv), now_ts)
-    sections_meta.append({"id": "onchain", "title": "4 ON-CHAIN · CoinMetrics · daily", "stamp": s4_stamp, "age_h": ah4, "status": st4})
-    md_sections.append(("## 4 ON-CHAIN & VALUATION · CoinMetrics · daily", s4_lines))
+    sections_meta.append({"id": "onchain", "title": "4 ON-CHAIN · CoinMetrics + Algoros + Kote", "stamp": s4_stamp, "age_h": ah4, "status": st4})
+    md_sections.append(("## 4 ON-CHAIN & VALUATION · CoinMetrics + Algoros + Kote", s4_lines))
 
     m_onchain = {
         "ts": int(s4_stamp) if s4_stamp else None,
@@ -1006,6 +1064,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "mvrv_z_score": _num(mvrv_z, 2),
         "realised_price_derived_usd": _num(rp, 2),
         "price_to_realised_ratio": _num(rp_mult, 4),
+        "live_spot_to_realised_ratio": _num(live_rp_mult, 4),
+        "live_spot_vs_realised_pct": _num(live_rp_pct, 2),
         "sth_realized_price_usd": _num(sth_rp, 2),
         "active_addresses": _num(cm_adr[-1][1], 0) if cm_adr else None,
         "active_addresses_30d_pct": _num(a30, 2),
@@ -1033,7 +1093,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     s5_lines = []
     etf_rows = [r for r in S.series(con, "etf_flows", "source", "cmc", "netflow_usd") if abs(r[1]) > 1e-6]
     st_rows = S.series(con, "stablecoin", "asset", "peggedUSD", "supply_usd")
-    s5_stamp = max((etf_rows[-1][0] if etf_rows else 0), (st_rows[-1][0] if st_rows else 0))
+    flow_stamps = [t for t in ((etf_rows[-1][0] if etf_rows else 0), (st_rows[-1][0] if st_rows else 0)) if t]
+    s5_stamp = min(flow_stamps) if flow_stamps else 0
 
     e1 = e5 = e20 = None
     w20_start = w20_end = None
@@ -1114,13 +1175,18 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             s6_lines.append(f"- {label}: UNAVAILABLE — macro series missing")
             return None, None
         ts_last, val_last = rows[-1]
-        # Prefer actual regularMarketTime from Yahoo meta for accurate freshness
-        eff_ts = (yf_meta.get(sid_primary) or {}).get("ts") or ts_last
+        yf_entry = yf_meta.get(sid_primary) or {}
+        eff_ts = yf_entry.get("ts") or ts_last
+        is_prov = bool(yf_entry.get("provisional")) and src == "Yahoo"
         macro_stamps.append(eff_ts)
         c5 = C.pct_change(rows, 5)
         c5_s = f" · 5d {fmt_signed(c5, 2, '%')}" if c5 is not None else ""
-        s6_lines.append(f"- {label} ({src}, as of {ymd(ts_last)}): {val_last:,.{dp}f}{unit}{c5_s}")
-        return rows, {"ts": int(ts_last), "value": _num(val_last, dp), "change_5d_pct": _num(c5, 2), "source": src}
+        prov_s = ", provisional intraday" if is_prov else ""
+        s6_lines.append(f"- {label} ({src}, as of {ymd(ts_last)}{prov_s}): {val_last:,.{dp}f}{unit}{c5_s}")
+        out_m = {"ts": int(ts_last), "value": _num(val_last, dp), "change_5d_pct": _num(c5, 2), "source": src}
+        if is_prov:
+            out_m["provisional"] = True
+        return rows, out_m
 
     _, m_us10y = _macro_line("US 10Y yield", "YF_TNX", "DGS10", dp=2, unit="%")
     _, m_real10y = _macro_line("US 10Y real yield (DFII10)", "DFII10", None, dp=2, unit="%")
@@ -1128,11 +1194,14 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     _, m_vix = _macro_line("VIX", "YF_VIX", "VIXCLS", dp=2)
     spx_rows, m_spx = _macro_line("S&P 500", "YF_SPX", "SP500", dp=2)
 
-    # Derived 60D BTC-SPX correlation aligned by UTC date
+    # Derived 60D BTC-SPX correlation aligned by closed UTC date (exclude open/provisional SPX day)
     m_corr = None
     if spx_rows and d1:
         btc_by_day = {(b[0] // 86400) * 86400: b[4] for b in d1}
         spx_by_day = {(t // 86400) * 86400: v for t, v in spx_rows}
+        spx_yf = yf_meta.get("YF_SPX") or {}
+        if spx_yf.get("provisional") and spx_yf.get("last_day_ts"):
+            spx_by_day.pop((int(spx_yf["last_day_ts"]) // 86400) * 86400, None)
         common_days = sorted(set(btc_by_day) & set(spx_by_day))
         if len(common_days) >= 22:
             btc_r = [btc_by_day[common_days[i]] / btc_by_day[common_days[i - 1]] - 1.0 for i in range(1, len(common_days))]
@@ -1213,7 +1282,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         else:
             flags[2] = "SOPR suite uses Algoros single-ledger daily node; exchange netflow uses Kote Charts — partial/missing metrics remain declared in gaps"
 
-    s6_stamp = max(macro_stamps) if macro_stamps else 0
+    s6_stamp = min(macro_stamps) if macro_stamps else 0
     st6, ah6 = _section_status("macro", s6_stamp, bool(macro_stamps), now_ts)
     sections_meta.append({"id": "macro", "title": "6 MACRO · Yahoo + FRED", "stamp": s6_stamp, "age_h": ah6, "status": st6})
     md_sections.append(("## 6 MACRO · Yahoo Finance (market-session) + FRED (real yield)", s6_lines))
@@ -1264,9 +1333,12 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     cand_24h = [x for x in prior_snaps if 18 * 3600 <= (now_ts - x[0]) <= 36 * 3600]
     delta_lines = []
     m_delta = None
+    delta_heading = "## 24H DELTA · trajectory vs. prior stored pack"
     if cand_24h:
         ref_ts, ref_d = min(cand_24h, key=lambda x: abs((now_ts - x[0]) - 86400))
         hrs = (now_ts - ref_ts) / 3600.0
+        if abs(hrs - 24.0) > 2.0:
+            delta_heading = f"## PACK SNAPSHOT DELTA ({hrs:.1f}h window) · trajectory vs. prior stored pack"
         dp = []
         m_delta = {"ref_ts": int(ref_ts), "hours_ago": round(hrs, 2)}
         if snap_now["spot"] and ref_d.get("spot"):
@@ -1310,7 +1382,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         )
 
     # ------------------------------------------------------------ HEADER & META
-    all_ok = all(s["status"] == "OK" for s in sections_meta)
+    core_complete = all(s["status"] == "OK" for s in sections_meta)
+    cal_ok = (m_usd_cal or {}).get("status") in ("OK", "CARRIED")
+    full_complete = core_complete and (not gaps_list) and cal_ok
     valid_stamps = [s["stamp"] for s in sections_meta if s["stamp"]]
     newest_ts = max(valid_stamps) if valid_stamps else now_ts
     oldest_ts = min(valid_stamps) if valid_stamps else now_ts
@@ -1324,17 +1398,18 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         if kote_src_ts
         else "kote UNAVAILABLE — key missing or feed stale"
     )
+    flags_with_gaps = list(flags) + [f"Gaps: {', '.join(gaps_list)}" if gaps_list else "Gaps: none"]
 
     header = [
-        f"# PACK {int(pack_no)} · built {built_str} · {PACK_VERSION} · {'COMPLETE' if all_ok else 'PARTIAL'}",
+        f"# PACK {int(pack_no)} · built {built_str} · {PACK_VERSION} · {'COMPLETE' if full_complete else 'PARTIAL'}",
         "",
         "## SOURCES",
         "- " + " · ".join(f"{s['id']} {dual(s['stamp'])} {s['status']}" for s in sections_meta) + f" · {kote_src_token}",
         "",
         "## FLAGS",
-        *[f"- {f}" for f in flags],
+        *[f"- {f}" for f in flags_with_gaps],
         "",
-        "## 24H DELTA · trajectory vs. prior stored pack",
+        delta_heading,
         *delta_lines,
     ]
 
@@ -1353,9 +1428,11 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "as_of": dual(oldest_ts),
         "as_of_ts": oldest_ts,
         "newest_ts": newest_ts,
-        "complete": all_ok,
+        "complete": full_complete,
+        "core_complete": core_complete,
+        "full_complete": full_complete,
         "sections": sections_meta,
-        "flags": flags,
+        "flags": flags_with_gaps,
         "gaps": gaps_list,
         "structure": m_structure,
         "spot_flow": m_spot_flow,
@@ -1373,9 +1450,11 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "as_of": dual(oldest_ts),
         "as_of_ts": oldest_ts,
         "newest_ts": newest_ts,
-        "complete": all_ok,
+        "complete": full_complete,
+        "core_complete": core_complete,
+        "full_complete": full_complete,
         "sections": sections_meta,
-        "flags": flags,
+        "flags": flags_with_gaps,
         "store": S.counts(con),
         "snapshot": snap_now,
         "metrics": metrics,
