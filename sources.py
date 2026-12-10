@@ -774,17 +774,19 @@ YAHOO_MACRO = {
     "YF_DXY": ("DX-Y.NYB", "US Dollar Index (DXY)"),
     "YF_VIX": ("%5EVIX", "VIX"),
     "YF_SPX": ("%5EGSPC", "S&P 500"),
+    "YF_GOLD": ("GC%3DF", "Gold futures USD/oz"),
 }
 
 
 def yahoo_macro(con):
-    """Same-day / latest market-session daily series for 10Y yield, DXY, VIX, and S&P 500."""
+    """Same-day / latest market-session daily series for 10Y yield, DXY, VIX, S&P 500, and Gold."""
     from store import put_macro
     got, fails, stamp = 0, [], 0
     latest_meta = {}
     for sid, (ticker, _label) in YAHOO_MACRO.items():
         try:
-            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?range=4mo&interval=1d"
+            rng = "2y" if sid == "YF_GOLD" else "4mo"
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?range={rng}&interval=1d"
             d = _get(url)
             res = d["chart"]["result"][0]
             ts_list = res.get("timestamp") or []
@@ -979,19 +981,25 @@ def fear_greed(con):
         return CollectResult("fear-greed", False, note=f"{type(e).__name__}: {e}")
 
 
-# (chart_id, is_snapshot, [(json_field, extra_key, store_table, db_metric), ...])
+# (chart_id, is_snapshot, [(json_field, extra_key, store_table, db_metric, min_val, max_val), ...])
 KOTE_CHARTS = [
-    ("exchange-netflow", False, [("exNetBtc", "exNetBtc", "onchain", "KoteExNetBtc")]),
-    ("whale-to-exchange", False, [("whaleToExBtc", "whaleToExBtc", "onchain", "KoteWhaleToExBtc")]),
-    ("exchange-whale-ratio", False, [("whaleRatio", "whaleRatio", "onchain", "KoteWhaleRatio")]),
-    ("nupl", False, [("nupl", "nupl", "onchain", "KoteNUPL")]),
-    ("supply-in-profit", True, [("profitPct", "profitPct", "onchain", "KoteSupplyProfitPct")]),
-    ("realized-price-by-age", False, [("rp2yUsd", "rp2yUsd", "onchain", "KoteRP2YUsd")]),
+    ("exchange-netflow", False, [("exNetBtc", "exNetBtc", "onchain", "KoteExNetBtc", -2_000_000.0, 2_000_000.0)]),
+    ("whale-to-exchange", False, [("whaleToExBtc", "whaleToExBtc", "onchain", "KoteWhaleToExBtc", 0.0, 2_000_000.0)]),
+    ("exchange-whale-ratio", False, [("whaleRatio", "whaleRatio", "onchain", "KoteWhaleRatio", 0.0, 1.0)]),
+    ("nupl", False, [("nupl", "nupl", "onchain", "KoteNUPL", -5.0, 1.0)]),
+    ("supply-in-profit", True, [("profitPct", "profitPct", "onchain", "KoteSupplyProfitPct", 0.0, 100.0)]),
+    ("realized-price-by-age", False, [("rp2yUsd", "rp2yUsd", "onchain", "KoteRP2YUsd", 100.0, 5_000_000.0)]),
     ("power-law-cycle", False, [
-        ("deviationPct", "deviationPct", "macro", "KotePowerLawGapPct"),
-        ("btcGoldZ52", "btcGoldZ52", "macro", "KoteBtcGoldZ52"),
+        ("deviationPct", "deviationPct", "macro", "KotePowerLawGapPct", -100.0, 2000.0),
+        ("btcGoldZ52", "btcGoldZ52", "macro", "KoteBtcGoldZ52", -15.0, 15.0),
     ]),
 ]
+
+KOTE_FIELD_BOUNDS = {
+    fk: (lo, hi)
+    for _, _, maps in KOTE_CHARTS
+    for fk, _, _, _, lo, hi in maps
+}
 
 
 def _parse_kote_ts(raw_ts, now_s=None):
@@ -1013,14 +1021,23 @@ def _parse_kote_ts(raw_ts, now_s=None):
         return None
 
 
-def _extract_kote_latest(payload, field_keys, now_s=None):
+def _extract_kote_latest(payload, field_keys, now_s=None, bounds=None):
     """Extract latest closed non-null numeric fields from a Kote Charts series or snapshot payload."""
     now_s = int(now_s if now_s is not None else time.time())
+    bounds_map = KOTE_FIELD_BOUNDS if bounds is None else bounds
     if not isinstance(payload, dict) or payload.get("success") is False:
         return {}
     data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
     if not isinstance(data, dict):
         return {}
+
+    def _in_bounds(fk, fv):
+        if not math.isfinite(fv):
+            return False
+        b = bounds_map.get(fk) if bounds_map else None
+        if b is not None and not (b[0] <= fv <= b[1]):
+            return False
+        return True
 
     out = {}
     series = data.get("series")
@@ -1028,8 +1045,12 @@ def _extract_kote_latest(payload, field_keys, now_s=None):
         for pt in reversed(series):
             if not isinstance(pt, dict) or pt.get("partial") is True:
                 continue
-            ts = _parse_kote_ts(pt.get("t") or pt.get("date") or pt.get("timestamp"), now_s=now_s)
+            raw_t = pt.get("t") or pt.get("date") or pt.get("timestamp")
+            ts = _parse_kote_ts(raw_t, now_s=now_s)
             if ts is None:
+                continue
+            # Daily YYYY-MM-DD series bars only close once their full 24h UTC window completes
+            if isinstance(raw_t, str) and len(raw_t.strip()) == 10 and ts + 86400 > now_s:
                 continue
             for fk in field_keys:
                 if fk in out:
@@ -1041,7 +1062,7 @@ def _extract_kote_latest(payload, field_keys, now_s=None):
                     fv = float(val)
                 except (TypeError, ValueError):
                     continue
-                if math.isfinite(fv):
+                if _in_bounds(fk, fv):
                     out[fk] = (fv, ts)
             if len(out) == len(field_keys):
                 break
@@ -1074,7 +1095,7 @@ def _extract_kote_latest(payload, field_keys, now_s=None):
                 fv = float(val)
             except (TypeError, ValueError):
                 continue
-            if math.isfinite(fv):
+            if _in_bounds(fk, fv):
                 out[fk] = (fv, ts)
     return out
 
@@ -1126,15 +1147,16 @@ def kote_onchain(con):
             continue
 
         extracted = _extract_kote_latest(payload, [m[0] for m in mappings], now_s=now_s)
-        for fk, ex_k, tbl, db_metric in mappings:
+        for fk, ex_k, tbl, db_metric, _lo, _hi in mappings:
             if fk not in extracted:
-                notes.append(f"{chart_id}.{fk}: empty")
+                notes.append(f"{chart_id}.{fk}: empty_or_out_of_range")
                 continue
             val, ts = extracted[fk]
             day_ts = (ts // 86400) * 86400
             if tbl == "onchain":
                 put_onchain(con, db_metric, [(day_ts, val)])
-                onchain_stamps.append(ts)
+                if not is_snapshot:
+                    onchain_stamps.append(ts)
             else:
                 put_macro(con, db_metric, [(day_ts, val)])
                 cycle_stamps.append(ts)
@@ -1145,9 +1167,11 @@ def kote_onchain(con):
     if extra.get("exNetBtc_ts"):
         extra["exchange_netflow_ts"] = extra["exNetBtc_ts"]
     if onchain_stamps:
-        extra["kote_daily_ts"] = max(onchain_stamps)
+        extra["kote_daily_ts"] = min(onchain_stamps)
+    elif extra.get("profitPct_ts"):
+        extra["kote_daily_ts"] = extra["profitPct_ts"]
     if cycle_stamps:
-        extra["cycle_ts"] = max(cycle_stamps)
+        extra["cycle_ts"] = min(cycle_stamps)
 
-    found = sum(1 for _, _, maps in KOTE_CHARTS for _, ex_k, _, _ in maps if ex_k in extra)
+    found = sum(1 for _, _, maps in KOTE_CHARTS for _, ex_k, _, _, _, _ in maps if ex_k in extra)
     return CollectResult("kote", found > 0, stamp, found, note="; ".join(notes), extra=extra)

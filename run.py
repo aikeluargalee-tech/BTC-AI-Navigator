@@ -3,7 +3,7 @@
 
 Collects all free verified BTC market feeds directly, stores closed UTC bars
 and historical series in navigator.db, composes the neutral data pack, and
-appends the fixed BTC AI Trading Navigator v1.0 prompt at the bottom.
+appends the fixed BTC AI Trading Navigator v1.3 prompt at the bottom.
 
 Usage:
     python run.py              # collect live data + write pack.md and pack.json
@@ -92,13 +92,31 @@ def main():
     con.execute("PRAGMA busy_timeout = 10000")
 
     extras = {}
+    now_ts = int(time.time())
     if not rebuild_only:
         print("Collecting live BTC market feeds...", file=sys.stderr)
         _, extras = collect_all(con)
-
-    now_ts = int(time.time())
-    if not rebuild_only:
+        now_ts = int(time.time())
+        con.execute(
+            "INSERT OR REPLACE INTO meta_kv VALUES ('last_extras', ?)",
+            (json.dumps({"saved_ts": now_ts, "extras": extras}, ensure_ascii=False),),
+        )
+        con.commit()
         store.prune_old(con, now_ts)
+    else:
+        row = con.execute("SELECT value FROM meta_kv WHERE key='last_extras'").fetchone()
+        if row and row[0]:
+            try:
+                cached = json.loads(row[0])
+                raw_ex = cached.get("extras") if isinstance(cached, dict) else None
+                if isinstance(raw_ex, dict):
+                    extras = raw_ex
+                    # JSON object keys are strings; restore float keys in order-books bands
+                    ob = extras.get("order-books")
+                    if isinstance(ob, dict) and isinstance(ob.get("bands"), dict):
+                        ob["bands"] = {float(k): v for k, v in ob["bands"].items()}
+            except Exception:
+                extras = {}
     cur_no = store.get_pack_no(con)
     pack_no = max(1, cur_no) if rebuild_only else (cur_no + 1)
 
@@ -125,7 +143,7 @@ def main():
         store.set_pack_no(con, pack_no)
         if meta.get("snapshot"):
             store.put_snapshot(con, now_ts, meta["snapshot"])
-    store.record_build(con, now_ts, "COMPLETE" if meta["complete"] else "PARTIAL", len(combined_md), f"pack {pack_no}")
+        store.record_build(con, now_ts, "COMPLETE" if meta["complete"] else "PARTIAL", len(combined_md), f"pack {pack_no}")
     con.close()
 
     print(

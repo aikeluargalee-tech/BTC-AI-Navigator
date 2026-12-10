@@ -20,7 +20,7 @@ TOLERANCE_H = {
     "structure": 6.0,
     "spot_flow": 2.0,
     "derivs": 2.0,
-    "onchain": 56.0,  # CoinMetrics daily settles T-1 (~48-52h max before next UTC close + publish)
+    "onchain": 72.0,  # CoinMetrics daily settles T-1/T-2 across split metrics; stamp uses oldest pillar
     "flows": 56.0,    # DefiLlama daily + US ETF trading-day cadence
     "macro": 96.0,    # covers US weekends / holidays cleanly
 }
@@ -840,7 +840,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     cm_mvrv = S.series(con, "onchain", "metric", "CapMVRVCur", "value")
     cm_adr = S.series(con, "onchain", "metric", "AdrActCnt", "value")
     cm_iss = S.series(con, "onchain", "metric", "IssTotUSD", "value")
-    s4_stamp = max((s[-1][0] for s in (cm_price, cm_mvrv, cm_adr, cm_iss) if s), default=0)
+    cm_stamps = [s[-1][0] for s in (cm_price, cm_mvrv, cm_adr, cm_iss) if s]
+    s4_stamp = min(cm_stamps) if cm_stamps else 0
 
     p30 = m30 = rp = rp_mult = rp_ts = a30 = i30 = None
     if cm_price:
@@ -919,28 +920,32 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         if not alg_fresh:
             sopr_ts = None
 
-    # Kote Charts on-chain metrics (live extras["kote"] first, SQLite onchain fallback for --rebuild, 72h freshness guard)
+    # Kote Charts on-chain metrics (live extras["kote"] first, SQLite fallback for --rebuild, freshness + range guard)
     kote_ex = extras.get("kote") or {}
 
-    def _load_kote_val(ex_key, tbl, db_metric):
+    def _load_kote_val(ex_key, tbl, db_metric, lo=-1e18, hi=1e18):
+        max_age_s = (120 if tbl == "macro" else 72) * 3600
         v = kote_ex.get(ex_key)
         ts_v = kote_ex.get(f"{ex_key}_ts") or kote_ex.get("ts")
+        if v is not None and not (lo <= float(v) <= hi):
+            v, ts_v = None, None
         if v is None or not ts_v:
-            rows = S.series(con, tbl, "metric" if tbl == "onchain" else "series_id", db_metric, "value", limit=1)
-            if rows:
-                ts_v, v = int(rows[-1][0]), rows[-1][1]
-        if v is not None and ts_v and int(ts_v) <= now_ts + 300 and (now_ts - int(ts_v)) <= 72 * 3600:
+            rows = S.series(con, tbl, "metric" if tbl == "onchain" else "series_id", db_metric, "value", limit=10)
+            valid_rows = [(int(rt), float(rv)) for rt, rv in rows if rv is not None and lo <= float(rv) <= hi]
+            if valid_rows:
+                ts_v, v = valid_rows[-1]
+        if v is not None and ts_v and int(ts_v) <= now_ts + 300 and (now_ts - int(ts_v)) <= max_age_s and lo <= float(v) <= hi:
             return float(v), int(ts_v)
         return None, None
 
-    ex_net_btc, ex_net_ts = _load_kote_val("exNetBtc", "onchain", "KoteExNetBtc")
-    whale_to_ex, whale_to_ex_ts = _load_kote_val("whaleToExBtc", "onchain", "KoteWhaleToExBtc")
-    whale_ratio, whale_ratio_ts = _load_kote_val("whaleRatio", "onchain", "KoteWhaleRatio")
-    kote_nupl, kote_nupl_ts = _load_kote_val("nupl", "onchain", "KoteNUPL")
-    supply_profit_pct, supply_profit_ts = _load_kote_val("profitPct", "onchain", "KoteSupplyProfitPct")
-    rp_2y_usd, rp_2y_ts = _load_kote_val("rp2yUsd", "onchain", "KoteRP2YUsd")
-    kote_daily_stamps = [t for t in (ex_net_ts, whale_to_ex_ts, whale_ratio_ts, kote_nupl_ts, supply_profit_ts, rp_2y_ts) if t]
-    kote_daily_ts = max(kote_daily_stamps) if kote_daily_stamps else None
+    ex_net_btc, ex_net_ts = _load_kote_val("exNetBtc", "onchain", "KoteExNetBtc", -2_000_000.0, 2_000_000.0)
+    whale_to_ex, whale_to_ex_ts = _load_kote_val("whaleToExBtc", "onchain", "KoteWhaleToExBtc", 0.0, 2_000_000.0)
+    whale_ratio, whale_ratio_ts = _load_kote_val("whaleRatio", "onchain", "KoteWhaleRatio", 0.0, 1.0)
+    kote_nupl, kote_nupl_ts = _load_kote_val("nupl", "onchain", "KoteNUPL", -5.0, 1.0)
+    supply_profit_pct, supply_profit_ts = _load_kote_val("profitPct", "onchain", "KoteSupplyProfitPct", 0.0, 100.0)
+    rp_2y_usd, rp_2y_ts = _load_kote_val("rp2yUsd", "onchain", "KoteRP2YUsd", 100.0, 5_000_000.0)
+    kote_closed_stamps = [t for t in (ex_net_ts, whale_to_ex_ts, whale_ratio_ts, kote_nupl_ts, rp_2y_ts) if t]
+    kote_daily_ts = min(kote_closed_stamps) if kote_closed_stamps else supply_profit_ts
 
     if ex_net_btc is not None:
         s4_lines.append(f"- Exchange netflow (Kote Charts closed UTC, as of {ymd(ex_net_ts)}): {fmt_signed(ex_net_btc, 2, ' BTC')}")
@@ -966,7 +971,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     if rp_2y_usd is not None:
         v_parts.append(f"2Y Realized Price ${rp_2y_usd:,.0f} ({ymd(rp_2y_ts)})")
     if v_parts:
-        s4_lines.append("- Holder valuation (Kote Charts closed UTC): " + " · ".join(v_parts))
+        s4_lines.append("- Holder valuation (Kote Charts): " + " · ".join(v_parts))
     else:
         s4_lines.append("- Holder valuation (Kote Charts NUPL / Profit% / 2Y RP): UNAVAILABLE — Kote feeds missing or stale (>72h)")
 
@@ -1019,6 +1024,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "exchange_whale_ratio": _num(whale_ratio, 4),
         "nupl": _num(kote_nupl, 4),
         "supply_in_profit_pct": _num(supply_profit_pct, 2),
+        "supply_in_profit_ts": supply_profit_ts,
         "rp_2y_usd": _num(rp_2y_usd, 2),
         "kote_daily_ts": kote_daily_ts,
     }
@@ -1153,28 +1159,49 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             fg_ts, fg_val = int(fng_rows[-1][0]), int(round(fng_rows[-1][1]))
     m_fear_greed = None
     if fg_val is not None and fg_ts and int(fg_ts) <= now_ts + 300 and (now_ts - int(fg_ts)) <= 72 * 3600:
-        macro_stamps.append(int(fg_ts))
+        if not macro_stamps:
+            macro_stamps.append(int(fg_ts))
         cls_s = f" ({fg_cls})" if fg_cls else ""
         s6_lines.append(f"- Crypto Fear & Greed Index (Alternative.me daily, as of {ymd(fg_ts)}): {int(fg_val)}/100{cls_s}")
         m_fear_greed = {"ts": int(fg_ts), "value": int(fg_val), "classification": fg_cls, "source": "alternative.me"}
     else:
         s6_lines.append("- Crypto Fear & Greed Index: UNAVAILABLE — Alternative.me feed missing or stale (>72h)")
 
-    # Kote Charts cycle overlay (Power-Law deviation% + BTC/Gold 52w Z-score)
-    power_law_gap_pct, pl_ts = _load_kote_val("deviationPct", "macro", "KotePowerLawGapPct")
-    btc_gold_z52, gold_ts = _load_kote_val("btcGoldZ52", "macro", "KoteBtcGoldZ52")
+    # Kote Charts cycle overlay (Power-Law deviation% + BTC/Gold 52w Z-score with DERIVED closed BTC/Gold fallback if upstream z-score is out of bounds)
+    power_law_gap_pct, pl_ts = _load_kote_val("deviationPct", "macro", "KotePowerLawGapPct", -100.0, 2000.0)
+    btc_gold_z52, gold_ts = _load_kote_val("btcGoldZ52", "macro", "KoteBtcGoldZ52", -15.0, 15.0)
+    btc_gold_z52_src = "kote" if btc_gold_z52 is not None else None
+    if btc_gold_z52 is None and d1:
+        gold_rows = S.series(con, "macro", "series_id", "YF_GOLD", "value")
+        if gold_rows:
+            btc_by_day = {(b[0] // 86400) * 86400: b[4] for b in d1 if b[4] and b[4] > 0}
+            gold_by_day = {(t // 86400) * 86400: v for t, v in gold_rows if v and v > 0}
+            common_gold_days = sorted(set(btc_by_day) & set(gold_by_day))
+            if len(common_gold_days) >= 180 and (now_ts - common_gold_days[-1]) <= 120 * 3600:
+                win_g = min(252, len(common_gold_days))
+                ratios = [btc_by_day[dt_k] / gold_by_day[dt_k] for dt_k in common_gold_days[-win_g:]]
+                mu_g = sum(ratios) / len(ratios)
+                var_g = sum((x - mu_g) ** 2 for x in ratios) / len(ratios)
+                if var_g > 0:
+                    z_val = (ratios[-1] - mu_g) / (var_g ** 0.5)
+                    if -15.0 <= z_val <= 15.0:
+                        btc_gold_z52 = z_val
+                        gold_ts = int(common_gold_days[-1])
+                        btc_gold_z52_src = "derived_252d_btc_yahoo_gold"
+
     cycle_stamps = [t for t in (pl_ts, gold_ts) if t]
-    cycle_ts = max(cycle_stamps) if cycle_stamps else None
+    cycle_ts = min(cycle_stamps) if cycle_stamps else None
     cycle_has = power_law_gap_pct is not None or btc_gold_z52 is not None
     if cycle_has:
         c_parts = []
         if power_law_gap_pct is not None:
-            c_parts.append(f"Power-Law Gap {fmt_signed(power_law_gap_pct, 2, '%')}")
+            c_parts.append(f"Power-Law Gap {fmt_signed(power_law_gap_pct, 2, '%')} (Kote Charts, {ymd(pl_ts)})")
         if btc_gold_z52 is not None:
-            c_parts.append(f"BTC/Gold Z52 {fmt_signed(btc_gold_z52, 2)}")
-        s6_lines.append(f"- Power-Law Cycle & BTC/Gold Z52 (Kote Charts daily, as of {ymd(cycle_ts)}): " + " · ".join(c_parts))
+            z_lbl = f"DERIVED 252d closed BTC/Gold, {ymd(gold_ts)}" if btc_gold_z52_src != "kote" else f"Kote Charts, {ymd(gold_ts)}"
+            c_parts.append(f"BTC/Gold Z52 {fmt_signed(btc_gold_z52, 2)} ({z_lbl})")
+        s6_lines.append("- Power-Law Cycle & BTC/Gold Z52: " + " · ".join(c_parts))
     else:
-        s6_lines.append("- Power-Law Cycle & BTC/Gold Z52: UNAVAILABLE — Kote Charts cycle feed missing or stale (>72h)")
+        s6_lines.append("- Power-Law Cycle & BTC/Gold Z52: UNAVAILABLE — Kote Charts cycle feed missing or stale (>120h)")
 
     for gap_name, gap_val in (("power_law_gap_pct", power_law_gap_pct), ("btc_gold_z52", btc_gold_z52)):
         if gap_val is None and gap_name not in gaps_list:
@@ -1204,7 +1231,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "fear_greed": m_fear_greed,
         "power_law_gap_pct": _num(power_law_gap_pct, 2),
         "btc_gold_z52": _num(btc_gold_z52, 2),
-        "cycle_source": "kote" if cycle_has else None,
+        "btc_gold_z52_source": btc_gold_z52_src,
+        "cycle_source": "kote" if power_law_gap_pct is not None else btc_gold_z52_src,
         "cycle_ts": cycle_ts,
     }
 
@@ -1288,9 +1316,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     oldest_ts = min(valid_stamps) if valid_stamps else now_ts
     built_str = dual(now_ts)
 
-    kote_src_stamps = [t for t in (kote_daily_ts, cycle_ts) if t]
-    kote_src_ts = max(kote_src_stamps) if kote_src_stamps else 0
-    kote_missing_any = any(v is None for v in (ex_net_btc, whale_to_ex, whale_ratio, kote_nupl, supply_profit_pct, rp_2y_usd, power_law_gap_pct, btc_gold_z52))
+    kote_src_stamps = [t for t in (kote_daily_ts, pl_ts if power_law_gap_pct is not None else None) if t]
+    kote_src_ts = min(kote_src_stamps) if kote_src_stamps else 0
+    kote_missing_any = any(v is None for v in (ex_net_btc, whale_to_ex, whale_ratio, kote_nupl, supply_profit_pct, rp_2y_usd, power_law_gap_pct))
     kote_src_token = (
         f"kote {dual(kote_src_ts)} {'PARTIAL' if kote_missing_any else 'OK'}"
         if kote_src_ts

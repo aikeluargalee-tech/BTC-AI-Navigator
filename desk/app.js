@@ -138,6 +138,27 @@
     return { title: null, minutes: null };
   }
 
+  function nextTier1Catalyst(catSched) {
+    if (!catSched || catSched.status === "UNAVAILABLE") {
+      return { shockActive: false, shockHeadline: "", name: null, hours: null };
+    }
+    const shockActive = !!catSched.shock_flag?.active;
+    const shockHeadline = String(catSched.shock_flag?.headline || "").trim();
+    const nowSec = Date.now() / 1000;
+    const upcoming = (catSched.upcoming || [])
+      .filter((e) => Number(e.tier) === 1 && e.ts != null && Number(e.ts) > nowSec)
+      .sort((a, b) => Number(a.ts) - Number(b.ts))[0];
+    if (upcoming) {
+      return {
+        shockActive,
+        shockHeadline,
+        name: upcoming.name || null,
+        hours: Math.max(0, (Number(upcoming.ts) - nowSec) / 3600),
+      };
+    }
+    return { shockActive, shockHeadline, name: null, hours: null };
+  }
+
   const emptyCardHtml = () =>
     STATE.error
       ? `<div class="card"><span class="badge dn">${esc(tr("badge_err", "ERROR"))}</span> <span>${esc(STATE.error)}</span> <button type="button" class="btn" data-retry-load="1" style="margin-left:8px;">${esc(tr("retry_btn", "Retry"))}</button></div>`
@@ -182,7 +203,10 @@
     const spot = liveSpotPrice(m) || d1.close;
     const calNext = calNextHigh(cal);
     const calUnavail = !cal || cal.status === "UNAVAILABLE";
-    const calSoon = !calUnavail && calNext.minutes != null && calNext.minutes <= 1440;
+    const isUsdSoon = !calUnavail && calNext.minutes != null && calNext.minutes <= 1440;
+    const catT1 = nextTier1Catalyst(m.macro?.catalyst_schedule);
+    const isCatSoon = catT1.shockActive || (catT1.hours != null && catT1.hours <= 24);
+    const calSoon = isUsdSoon || isCatSoon;
 
     const invPx = g?.anchors?.invalidation?.price;
     const trimTriggered = !!(
@@ -216,11 +240,15 @@
       ? tpl(sopr < 1 ? "t_sopr_loss" : "t_sopr_gain", "", { sopr: fmtNum(sopr, 3) })
       : "";
     const moneyTxt = `${etfTxt} ${soprTxt}`.trim() || tr("unavailable", "UNAVAILABLE");
-    const riskTxt = calUnavail
-      ? tr("t_cal_unavail", "USD macro calendar UNAVAILABLE — verify upcoming US releases manually before trading.")
-      : calSoon
+    const riskTxt = catT1.shockActive
+      ? `SHOCK FLAG ACTIVE${catT1.shockHeadline ? ` (${catT1.shockHeadline})` : ""} — 0.5x tranche cap / WAIT gate active.`
+      : isUsdSoon
         ? tpl("t_cal_soon", "", { title: calNext.title || tr("usd_data_fallback", "USD Data"), hrs: (calNext.minutes / 60).toFixed(1) })
-        : tr("t_cal_ok", "No urgent High-impact US macro release inside 24h.");
+        : (catT1.hours != null && catT1.hours <= 24)
+          ? tpl("t_cal_soon", "", { title: catT1.name || "Tier-1 Catalyst", hrs: catT1.hours.toFixed(1) })
+          : calUnavail
+            ? tr("t_cal_unavail", "USD macro calendar UNAVAILABLE — verify upcoming US releases manually before trading.")
+            : tr("t_cal_ok", "No urgent High-impact US macro release inside 24h.");
 
     const hasGateSupport = g?.anchors?.support?.price != null;
     const ceilPx = g?.anchors?.resistance?.price || vp.vah;
@@ -655,14 +683,14 @@
 
       <div class="grid-2">
         <div class="card">
-          <h3><span>${esc(tr("onchain_title", "On-Chain Valuation (CoinMetrics + Algoros)"))}</span></h3>
+          <h3><span>${esc(tr("onchain_title", "On-Chain Valuation (CoinMetrics + Algoros + Kote)"))}</span></h3>
           ${hintBox("hint_sopr", "SOPR >1 profit / <1 loss.")}
           ${hintBox("hint_mvrv", "MVRV ratio vs cost basis.")}
           <div class="grid-2" style="margin-bottom:8px;">
-            <div class="stat"><div class="k">${esc(tr("lbl_mvrv_real", "MVRV & Realised (Derived)"))}</div><div class="v">${fmtNum(oc.mvrv, 3)} (${fmtNum(oc.price_to_realised_ratio, 2)}x)</div><div class="sub">${esc(tr("realised_lbl", "Realised"))} ${fmtUsd(oc.realised_price_derived_usd, 2)} · CM 30D ${fmtSigned(oc.mvrv_30d_pct, 1, "%")}</div></div>
+            <div class="stat"><div class="k">${esc(tr("lbl_mvrv_real", "MVRV & Realised (Derived)"))}</div><div class="v">${fmtNum(oc.mvrv, 3)} (${fmtNum(oc.price_to_realised_ratio, 2)}x)</div><div class="sub">${esc(tr("realised_lbl", "Realised"))} ${fmtUsd(oc.realised_price_derived_usd, 0)}${oc.sth_realized_price_usd != null ? ` · STH ${fmtUsd(oc.sth_realized_price_usd, 0)}` : ""}${oc.mvrv_z_score != null ? ` · Z ${fmtSigned(oc.mvrv_z_score, 2)}` : ""}</div></div>
             <div class="stat"><div class="k">${esc(tr("lbl_sopr_card", "Algoros Single-Ledger SOPR"))}</div><div class="v">${fmtNum(oc.sopr, 3)} / aSOPR ${fmtNum(oc.asopr, 3)}</div><div class="sub">STH ${fmtNum(oc.sth_sopr, 3)} · LTH ${fmtNum(oc.lth_sopr, 3)} (${esc(fmtTsPair(oc.sopr_ts))})</div></div>
           </div>
-          <div class="stat"><div class="k">${esc(tr("lbl_net_gap", "Network & Declared Gap"))}</div><div class="v" style="font-size:12px;">${esc(tr("active_addr_lbl", "Active Addr"))} ${fmtNum(oc.active_addresses, 0)} · ${esc(tr("miner_iss_lbl", "Miner Issuance"))} ${fmtUsd(oc.miner_issuance_usd, 1)}</div><div class="sub">${esc(tr("exch_netflow_lbl", "Exchange Netflow:"))} <b>${esc(oc.exchange_netflow ?? tr("paid_tier_only", "UNAVAILABLE — paid on-chain tier only"))}</b></div></div>
+          <div class="stat"><div class="k">${esc(tr("lbl_net_gap", "Network, Kote Flows & Holder Valuation"))}</div><div class="v" style="font-size:12px;">${esc(tr("active_addr_lbl", "Active Addr"))} ${fmtNum(oc.active_addresses, 0)} · ${esc(tr("miner_iss_lbl", "Miner Issuance"))} ${fmtUsd(oc.miner_issuance_usd, 1)}${oc.supply_in_profit_pct != null ? ` · Profit ${fmtNum(oc.supply_in_profit_pct, 1, "%")}` : ""}${oc.nupl != null ? ` · NUPL ${fmtSigned(oc.nupl, 3)}` : ""}</div><div class="sub">${esc(tr("exch_netflow_lbl", "Exchange Netflow:"))} <b>${oc.exchange_netflow != null ? `${fmtSigned(oc.exchange_netflow, 2, " BTC")} (Kote)` : esc(tr("unavailable", "UNAVAILABLE"))}</b>${oc.exchange_whale_ratio != null ? ` · Whale Ratio ${fmtNum(oc.exchange_whale_ratio, 3)}` : ""}</div></div>
         </div>
 
         <div class="card">
@@ -677,6 +705,7 @@
               <tr><td>${esc(tr("row_us10y", "US 10Y / Real 10Y"))}</td><td class="num">${fmtNum(mac.us10y?.value, 2, "%")} / ${fmtNum(mac.real10y?.value, 2, "%")}</td><td class="num">5D ${fmtSigned(mac.us10y?.change_5d_pct, 2, "%")}</td><td>Yahoo / FRED</td></tr>
               <tr><td>${esc(tr("row_dxy_vix", "DXY / VIX"))}</td><td class="num">${fmtNum(mac.dxy?.value, 2)} / ${fmtNum(mac.vix?.value, 2)}</td><td class="num">DXY ${fmtSigned(mac.dxy?.change_5d_pct, 2, "%")} · VIX ${fmtSigned(mac.vix?.change_5d_pct, 2, "%")}</td><td>Yahoo</td></tr>
               <tr><td>${esc(tr("row_spx_corr", "S&P 500 (BTC Corr)"))}</td><td class="num">${fmtNum(mac.spx?.value, 2)}</td><td class="num">5D ${fmtSigned(mac.spx?.change_5d_pct, 2, "%")} (r=${fmtSigned(mac.btc_spx_corr?.value, 2)})</td><td>Yahoo / ${mac.btc_spx_corr?.window_days || 60}d</td></tr>
+              <tr><td>Fear &amp; Greed / Cycle</td><td class="num">${mac.fear_greed?.value != null ? `${mac.fear_greed.value}/100` : esc(tr("unavailable", "UNAVAILABLE"))}</td><td class="num">PL ${fmtSigned(mac.power_law_gap_pct, 1, "%")} · Z52 ${fmtSigned(mac.btc_gold_z52, 2)}</td><td>Alt.me / Kote</td></tr>
             </tbody>
           </table></div>
         </div>
@@ -766,14 +795,27 @@
         }),
       });
     }
-    if ((cal.next_high_minutes != null && cal.next_high_minutes <= 1440) || (g && g.layer_g?.status !== "CLEAR")) {
+    const calLive = calNextHigh(cal);
+    const isCal24h = calLive.minutes != null && calLive.minutes <= 1440;
+    const catLive = nextTier1Catalyst(m.macro?.catalyst_schedule);
+    const isCat24h = catLive.hours != null && catLive.hours <= 24;
+    const isGateG = !!(g && g.layer_g && g.layer_g.status !== "CLEAR");
+    if (isCal24h || catLive.shockActive || isCat24h || isGateG) {
+      let t13Detail = "";
+      if (catLive.shockActive) {
+        t13Detail = `SHOCK FLAG ACTIVE${catLive.shockHeadline ? `: ${catLive.shockHeadline}` : ""}`;
+      } else if (isCal24h && calLive.title) {
+        t13Detail = tpl("radar_t13_cal", "{title} in {hrs}h.", { title: calLive.title, hrs: (calLive.minutes / 60).toFixed(1) });
+      } else if (isCat24h && catLive.name) {
+        t13Detail = tpl("radar_t13_cal", "{title} in {hrs}h.", { title: catLive.name, hrs: catLive.hours.toFixed(1) });
+      } else {
+        t13Detail = g?.layer_g?.reason || tr("radar_t13_fallback", "Active macro event gate");
+      }
       lights.push({
         id: "t13",
         level: "ALERT",
         name: tr("radar_t13_name", "Tier-1 USD Event / Layer G Proximity"),
-        detail: cal.next_high_title
-          ? tpl("radar_t13_cal", "{title} in {hrs}h.", { title: cal.next_high_title, hrs: (cal.next_high_minutes / 60).toFixed(1) })
-          : (g?.layer_g?.reason || tr("radar_t13_fallback", "Active macro event gate")),
+        detail: t13Detail,
       });
     }
     return lights;
@@ -874,16 +916,23 @@
     `;
   }
 
+  function isPacketComplete() {
+    return Boolean((STATE.dataMd || "").trim() && (STATE.promptDeep || "").trim());
+  }
+
   function currentPacketText() {
     const raw = (STATE.dataMd || "").trim();
     const deep = (STATE.promptDeep || "").trim();
     if (!raw && !deep) return "Loading data.md + Deep Assessment (v1.3)...";
-    return raw && deep ? `${raw}\n\n---\n\n${deep}` : (raw || deep);
+    if (!deep) return `${raw}\n\n[WARNING: Navigator v1.3 prompt failed to load — tap Retry before copying]`;
+    if (!raw) return `[WARNING: data.md failed to load — tap Retry before copying]\n\n${deep}`;
+    return `${raw}\n\n---\n\n${deep}`;
   }
 
   function renderAi() {
     const host = document.getElementById("tab-ai");
     const txt = currentPacketText();
+    const ready = isPacketComplete();
     const { before } = ensureVideoSlots(host, "aiBefore", null, "./assets/ai-video.mp4");
     before.innerHTML = `
       ${banner(5, "hdr_5", "AI DEEP ANALYSIS PACKET", "hdr_5_sub", "One ready-to-paste bundle: today's live market snapshot (data.md) + Deep Assessment (v1.3).")}
@@ -891,7 +940,7 @@
       <div class="plain-card" style="margin-bottom:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
           <b style="font-size:13px;">${esc(tr("ai_card_title", "Deep Assessment (v1.3 + data.md)"))}</b>
-          <span class="badge acc">${txt.length.toLocaleString()} ${esc(tr("chars_lbl", "chars"))}</span>
+          <span class="badge ${ready ? "acc" : "dn"}">${ready ? `${txt.length.toLocaleString()} ${esc(tr("chars_lbl", "chars"))}` : "INCOMPLETE"}</span>
         </div>
         <ul class="flag-list" style="list-style:none;padding-left:0;margin-bottom:10px;">
           <li>${esc(tr("ai_how_1", "1. Includes all live closed-UTC prices, ETF flows, on-chain SOPR & macro data plus expert AI instructions."))}</li>
@@ -899,7 +948,8 @@
           <li>${esc(tr("ai_how_3", "3. Paste straight into your AI chat (ChatGPT, Gemini, Claude, or Grok) — no extra prompt needed."))}</li>
         </ul>
         <div class="actions">
-          <button type="button" class="btn btn-primary" id="btnCopyAi">${esc(tr("copy_btn", "[Copy Packet to AI]"))}</button>
+          <button type="button" class="btn btn-primary" id="btnCopyAi" ${ready ? "" : "disabled"}>${esc(tr("copy_btn", "[Copy Packet to AI]"))}</button>
+          ${ready ? "" : `<button type="button" class="btn" data-retry-load="1">${esc(tr("retry_btn", "Retry"))}</button>`}
           <span class="mut" id="aiCopyMsg"></span>
         </div>
         <details class="trap-item" style="margin-bottom:0;">
@@ -990,13 +1040,22 @@
 
     loadingInFlight = (async () => {
       try {
-        const [metrics, dataMd, traps, deepP, gate] = await Promise.all([
+        let [metrics, dataMd, traps, deepP, gate] = await Promise.all([
           fetchJson("../metrics.json"),
           fetchText("../data.md").catch(() => ""),
           fetchJson("./data/spot_traps.json").catch(() => null),
           fetchText("../prompts/btc-ai-trading-navigator-v1.3.md").catch(() => ""),
           gateUrl ? fetchJson(gateUrl).catch(() => null) : Promise.resolve(null),
         ]);
+        if ((!dataMd || !deepP)) {
+          const fullPack = await fetchText("../pack.md").catch(() => "");
+          const sep = "\n\n---\n\n# BTC AI Trading Navigator";
+          if (fullPack && fullPack.includes(sep)) {
+            const idx = fullPack.indexOf(sep);
+            if (!dataMd) dataMd = fullPack.slice(0, idx).trim();
+            if (!deepP) deepP = fullPack.slice(idx + 7).trim();
+          }
+        }
         STATE.metrics = metrics;
         STATE.dataMd = dataMd;
         STATE.traps = traps;
@@ -1047,6 +1106,7 @@
       return;
     }
     if (e.target.id === "btnCopyAi") {
+      if (!isPacketComplete()) return;
       const txt = currentPacketText();
       const showCopied = () => {
         const msg = document.getElementById("aiCopyMsg");

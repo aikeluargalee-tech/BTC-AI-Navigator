@@ -220,6 +220,9 @@ def test_standard_data_feed_exports():
 
     for macro_kote_key in ("power_law_gap_pct", "btc_gold_z52", "cycle_source", "cycle_ts"):
         assert macro_kote_key in metrics["macro"], f"Missing {macro_kote_key} key in macro"
+    z52 = metrics["macro"].get("btc_gold_z52")
+    if z52 is not None:
+        assert isinstance(z52, (int, float)) and -15.0 <= z52 <= 15.0, f"Out-of-bounds btc_gold_z52 in metrics.json: {z52}"
 
     etf = metrics["flows"].get("us_spot_etf_netflow_usd") or {}
     assert etf.get("source") == "cmc", f"Expected ETF source='cmc', got {etf.get('source')}"
@@ -473,10 +476,10 @@ def test_okx_l2_uses_books_full():
 
 
 def test_kote_payload_extractor():
-    """Kote payload extractor must handle closed series (skipping partial/null), snapshots, and errors."""
+    """Kote payload extractor must enforce closed UTC days, range bounds, snapshots, and errors."""
     import sources as _sources
 
-    now_s = 1796515200  # 2026-12-06T00:00:00Z
+    now_s = 1796515200 + 1800  # 2026-12-06T00:30:00Z (2026-12-06 UTC day is still forming)
     series_payload = {
         "success": True,
         "data": {
@@ -484,12 +487,25 @@ def test_kote_payload_extractor():
             "series": [
                 {"t": "2026-12-04", "exNetBtc": -1450.25},
                 {"t": "2026-12-05", "exNetBtc": None},
-                {"t": "2026-12-06", "exNetBtc": 999.0, "partial": True},
+                # Even without partial=True, forming today YYYY-MM-DD must be skipped
+                {"t": "2026-12-06", "exNetBtc": 999.0},
             ],
         },
     }
     res_s = _sources._extract_kote_latest(series_payload, ["exNetBtc"], now_s=now_s)
     assert res_s["exNetBtc"][0] == -1450.25, f"Expected last closed non-null -1450.25, got {res_s}"
+
+    # Corrupt upstream 100x z-score (-180.43) must be rejected while valid deviationPct is kept
+    cycle_payload = {
+        "success": True,
+        "data": {
+            "chart": "power-law-cycle",
+            "series": [{"t": "2026-12-05", "deviationPct": -67.25, "btcGoldZ52": -180.43}],
+        },
+    }
+    res_c = _sources._extract_kote_latest(cycle_payload, ["deviationPct", "btcGoldZ52"], now_s=now_s)
+    assert res_c.get("deviationPct", (None,))[0] == -67.25, f"Valid deviationPct dropped: {res_c}"
+    assert "btcGoldZ52" not in res_c, f"Out-of-bounds btcGoldZ52 (-180.43) leaked through: {res_c}"
 
     snap_payload = {
         "success": True,
@@ -504,6 +520,56 @@ def test_kote_payload_extractor():
 
     assert _sources._extract_kote_latest({"success": False}, ["exNetBtc"], now_s=now_s) == {}
     assert _sources._extract_kote_latest(None, ["exNetBtc"], now_s=now_s) == {}
+
+
+def test_macro_freshness_and_derived_gold_z52():
+    """Fear & Greed must not mask stale Yahoo/FRED macro, and derived 252d BTC/Gold Z52 replaces corrupt Kote z-scores."""
+    import pack as _pack
+    import store as _store
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "mac.db"))
+        base_day = 1796515200  # 2026-12-06 00:00Z
+        now_s = base_day + 3600
+        # 1. Stale core macro (7 days old > 96h) + fresh Fear & Greed -> macro section MUST be STALE
+        _store.put_macro(con, "YF_TNX", [(base_day - 7 * 86400, 4.50)])
+        _, meta_stale = _pack.build(
+            con,
+            {"fear-greed": {"ts": now_s - 60, "value": 10, "classification": "Extreme Fear"}},
+            now_ts=now_s,
+            pack_no=1,
+        )
+        sec_mac = next(s for s in meta_stale["sections"] if s["id"] == "macro")
+        assert sec_mac["status"] == "STALE", f"Fresh Fear & Greed masked stale core macro: {sec_mac}"
+
+        # 2. Corrupt KoteBtcGoldZ52 (-180.43) rejected; 200 closed BTC + Gold days derive valid Z52
+        _store.put_macro(con, "KoteBtcGoldZ52", [(base_day - 86400, -180.43)])
+        btc_bars = []
+        gold_rows = []
+        for i in range(210):
+            dts = base_day - (210 - i) * 86400
+            px = 60000.0 - i * 40.0
+            btc_bars.append((dts, px, px + 200.0, px - 200.0, px, 1000.0, px * 1000.0, 500.0))
+            gold_rows.append((dts, 3500.0))
+        _store.put_klines(con, "binance", "BTCUSDT", "1Dutc", btc_bars)
+        _store.put_macro(con, "YF_GOLD", gold_rows)
+        md_txt, meta_ok = _pack.build(con, {}, now_ts=now_s, pack_no=2)
+        con.close()
+        mac = meta_ok["metrics"]["macro"]
+        assert mac["btc_gold_z52"] is not None and -5.0 <= mac["btc_gold_z52"] < 0.0, f"Unexpected derived Z52: {mac}"
+        assert mac["btc_gold_z52_source"] == "derived_252d_btc_yahoo_gold"
+        assert "DERIVED 252d closed BTC/Gold" in md_txt
+
+
+def test_catalysts_tier1_alignment():
+    """FOMC, US CPI, and Non-Farm Payrolls in catalysts.json must be Tier 1 to match Navigator v1.3 Gate L."""
+    raw = json.loads((ROOT / "catalysts.json").read_text(encoding="utf-8"))
+    events = raw.get("events") or []
+    assert events, "catalysts.json must contain events"
+    for ev in events:
+        nm = str(ev.get("name") or "")
+        if any(k in nm for k in ("FOMC", "CPI", "Non-Farm Payrolls")):
+            assert int(ev.get("tier") or 0) == 1, f"Tier-1 macro catalyst misclassified in catalysts.json: {ev}"
 
 
 if __name__ == "__main__":

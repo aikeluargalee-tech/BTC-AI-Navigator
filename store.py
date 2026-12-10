@@ -222,9 +222,10 @@ def get_snapshots(con, since_ts=0):
 
 
 def prune_old(con, now_ts):
-    """Keep navigator.db compact (<1 MB) across years of hourly runs and clean non-8h OKX rows."""
+    """Keep navigator.db compact (<1 MB) across years of hourly runs and clean non-8h OKX / out-of-bounds Kote rows."""
     now_ts = int(now_ts)
     con.execute("DELETE FROM funding WHERE venue='okx' AND (ts % 28800) != 0")
+    con.execute("DELETE FROM macro WHERE series_id='KoteBtcGoldZ52' AND (value < -15.0 OR value > 15.0)")
     con.execute("DELETE FROM klines WHERE interval='1H' AND ts < ?", (now_ts - 120 * 86400,))
     con.execute("DELETE FROM klines WHERE interval='4H' AND ts < ?", (now_ts - 400 * 86400,))
     con.execute("DELETE FROM klines WHERE interval='1Dutc' AND ts < ?", (now_ts - 2000 * 86400,))
