@@ -24,6 +24,7 @@ import store  # noqa: E402
 
 PROMPT_FILE = ROOT / "prompts" / "btc-ai-trading-navigator-v1.3.md"
 QUICK_PROMPT_FILE = ROOT / "prompts" / "btc-ai-trading-navigator-quick-v1.0.md"
+VAULT_PROMPT_FILE = ROOT / "prompts" / "btc-2027-vault-v2.0.md"
 PROMPT_VERSION = "navigator v1.3"
 DB_PATH = ROOT / "navigator.db"
 
@@ -86,9 +87,13 @@ def main():
     if not QUICK_PROMPT_FILE.exists():
         print(f"ERROR: missing quick prompt at {QUICK_PROMPT_FILE}", file=sys.stderr)
         return 2
+    if not VAULT_PROMPT_FILE.exists():
+        print(f"ERROR: missing 2027 vault prompt at {VAULT_PROMPT_FILE}", file=sys.stderr)
+        return 2
 
     prompt_text = PROMPT_FILE.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
     quick_prompt_text = QUICK_PROMPT_FILE.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+    vault_prompt_text = VAULT_PROMPT_FILE.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
     con = store.connect(str(DB_PATH))
     con.execute("PRAGMA busy_timeout = 10000")
 
@@ -126,6 +131,7 @@ def main():
     clean_data_md = data_md.strip() + "\n"
     combined_md = data_md.strip() + "\n\n---\n\n" + prompt_text + "\n"
     quick_combined_md = data_md.strip() + "\n\n---\n\n" + quick_prompt_text + "\n"
+    vault_combined_md = data_md.strip() + "\n\n---\n\n" + vault_prompt_text + "\n"
 
     meta["prompt_version"] = PROMPT_VERSION
     meta["data_chars"] = len(data_md.strip())
@@ -133,11 +139,14 @@ def main():
     meta["total_chars"] = len(combined_md)
     meta["quick_prompt_chars"] = len(quick_prompt_text)
     meta["quick_total_chars"] = len(quick_combined_md)
+    meta["vault_prompt_chars"] = len(vault_prompt_text)
+    meta["vault_total_chars"] = len(vault_combined_md)
 
     (ROOT / "data.md").write_text(clean_data_md, encoding="utf-8")
     (ROOT / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
     (ROOT / "pack.md").write_text(combined_md, encoding="utf-8")
     (ROOT / "pack-quick.md").write_text(quick_combined_md, encoding="utf-8")
+    (ROOT / "pack-2027.md").write_text(vault_combined_md, encoding="utf-8")
     (ROOT / "pack.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
 
     if not rebuild_only:

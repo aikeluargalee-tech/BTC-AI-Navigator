@@ -727,6 +727,35 @@ def test_catalyst_horizon_minimum():
     )
 
 
+def test_vault_2027_and_audit_assets():
+    """2027 Vault prompt, daily self-audit prompt, and pack-2027.md must exist and preserve data-first integrity."""
+    audit_p = ROOT / "prompts" / "daily-self-audit-v1.0.md"
+    vault_p = ROOT / "prompts" / "btc-2027-vault-v2.0.md"
+    assert audit_p.exists(), f"Missing {audit_p}"
+    assert vault_p.exists(), f"Missing {vault_p}"
+
+    pv = ROOT / "pack-2027.md"
+    if not pv.exists():
+        return
+    vtext = pv.read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert re.match(r"^# PACK \d+ ·", vtext), "pack-2027.md must start with '# PACK <N> ·'"
+    marker = "\n\n---\n\n# BTC 2027 Spot Swing Vault Protocol (v2.0)\n"
+    assert marker in vtext, "2027 Vault prompt must appear after data section"
+    assert vtext.strip().endswith(
+        "Vault discipline first: never sell into a hole, never chase above a sell fill, and never raid the locked USDT vault."
+    ), "pack-2027.md must end with the verbatim 2027 Vault terminator"
+
+    v_data = vtext.split(marker, 1)[0].strip() + "\n"
+    dm = ROOT / "data.md"
+    if dm.exists():
+        assert v_data == dm.read_text(encoding="utf-8").replace("\r\n", "\n"), (
+            "pack-2027.md data section must match data.md byte-for-byte"
+        )
+    pm_data = _data_section()
+    if pm_data is not None:
+        assert v_data == pm_data.strip() + "\n", "pack-2027.md and pack.md must share byte-identical data sections"
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

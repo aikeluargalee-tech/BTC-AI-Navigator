@@ -1,4 +1,4 @@
-# PACK 63 · built 2026-12-13 02:50:00 UTC / 2026-12-13 10:50:00 SGT · navigator v1.3 · PARTIAL
+# PACK 63 · built 2026-12-13 03:20:18 UTC / 2026-12-13 11:20:18 SGT · navigator v1.3 · PARTIAL
 
 ## SOURCES
 - structure 2026-12-13 01:00:00 UTC / 2026-12-13 09:00:00 SGT OK · spot_flow 2026-12-13 02:49:52 UTC / 2026-12-13 10:49:52 SGT OK · derivs 2026-12-13 02:49:53 UTC / 2026-12-13 10:49:53 SGT OK · onchain 2026-12-11 00:00:00 UTC / 2026-12-11 08:00:00 SGT OK · flows 2026-12-11 00:00:00 UTC / 2026-12-11 08:00:00 SGT OK · macro 2026-12-10 00:00:00 UTC / 2026-12-10 08:00:00 SGT OK · kote 2026-12-12 00:00:00 UTC / 2026-12-12 08:00:00 SGT PARTIAL
@@ -9,8 +9,8 @@
 - SOPR suite (SOPR/aSOPR/STH/LTH) uses Algoros single-ledger daily node; exchange netflow remains UNAVAILABLE — paid on-chain tier only
 - Gaps: exchange_netflow, whale_to_exchange_btc, exchange_whale_ratio
 
-## PACK SNAPSHOT DELTA (18.4h window) · trajectory vs. prior stored pack
-- vs. stored pack 18.4h ago (2026-12-12 08:23:25 UTC / 2026-12-12 16:23:25 SGT): spot +0.78% · CB prem -7.8 → -3.5 bps · 24H Spot CVD -1,749 → -1,984 BTC · OKX funding -0.0012% → -0.0077% · OKX OI +235 BTC · DVOL +0.38 pts · wing skew -4.0 pts · L2 ±1% imb +13.9% → +9.7%
+## PACK SNAPSHOT DELTA (18.9h window) · trajectory vs. prior stored pack
+- vs. stored pack 18.9h ago (2026-12-12 08:23:25 UTC / 2026-12-12 16:23:25 SGT): spot +0.78% · CB prem -7.8 → -3.5 bps · 24H Spot CVD -1,749 → -1,984 BTC · OKX funding -0.0012% → -0.0077% · OKX OI +235 BTC · DVOL +0.38 pts · wing skew -4.0 pts · L2 ±1% imb +13.9% → +9.7%
 
 ## 1 STRUCTURE · own closed UTC klines · 1D / 4H / 1H
 - Primary closed-bar venue: binance BTCUSDT (stored: 460 1D / 363 4H / 1004 1H bars)
@@ -84,7 +84,7 @@
 - S&P 500 (Yahoo, as of 2026-12-11): 7,066.17 · 5d -3.16%
 - BTC–SPX correlation (60d closed daily returns, DERIVED): +0.52
 - USD Macro Calendar (ForexFactory, WEEKEND_ROLLOVER): ending week complete; ForexFactory nextweek feed unavailable (404)
-- Catalyst schedule (curated local Tier 1/2, shock=OFF): Deribit Q4 Quarterly Options Expiry (T1, 2026-12-25, +293.2h) · US Non-Farm Payrolls (Dec 2026) (T1, 2027-01-08, +634.7h) · US CPI (Dec 2026) (T1, 2027-01-13, +754.7h)
+- Catalyst schedule (curated local Tier 1/2, shock=OFF): Deribit Q4 Quarterly Options Expiry (T1, 2026-12-25, +292.7h) · US Non-Farm Payrolls (Dec 2026) (T1, 2027-01-08, +634.2h) · US CPI (Dec 2026) (T1, 2027-01-13, +754.2h)
 - Crypto Fear & Greed Index (Alternative.me daily, as of 2026-12-13): 7/100 (Extreme Fear)
 - Power-Law Cycle & BTC/Gold Z52: Power-Law Gap -64.94% (Kote Charts, 2026-12-12) · BTC/Gold Z52 -1.78 (DERIVED 252d closed BTC/Gold, 2026-12-11)
 

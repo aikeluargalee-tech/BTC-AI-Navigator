@@ -31,6 +31,7 @@
          border:1px solid var(--line);color:var(--fg);background:var(--card)}
   button.quick{background:#183028;border-color:#2d5e4a}
   button.deep{background:#24303b;border-color:#3a4c5c}
+  button.vault{background:#2d2415;border-color:#6b5227}
   button.active-mode{box-shadow:0 0 0 1px var(--fg) inset}
   button:active{transform:translateY(1px)}
   button[disabled]{opacity:.55;cursor:default}
@@ -52,13 +53,14 @@
   <div class="actions">
     <button class="quick active-mode" id="copyQuick" disabled title="Daily 2-minute check: same live PACK data + concise ~300-word Quick Cockpit prompt">Copy Quick Pack</button>
     <button class="deep" id="copyDeep" disabled title="Weekly or alert-triggered review: same live PACK data + full 3-stage Navigator v1.3 prompt">Copy Deep Pack</button>
+    <button class="vault" id="copyVault" disabled title="2027 0.20 BTC Spot Swing &amp; USDT Vault protocol: same live PACK data + contradiction-free v2.0 prompt">Copy 2027 Vault Pack</button>
     <button id="reread" title="Re-fetch the latest published pack">Re-read</button>
     <button id="refresh" title="Open BTC-AI-Navigator's own build workflow, then re-read">Refresh ⇢ rebuild</button>
     <a href="./desk/" style="display:inline-flex;align-items:center;font:inherit;font-size:14px;padding:9px 16px;border-radius:10px;border:1px solid #264056;background:#111922;color:var(--accent);text-decoration:none;">BTC Companion 2027+ ↗</a>
   </div>
   <p class="check" id="check"></p>
   <p class="note">Standalone &amp; self-collected: Binance Vision · OKX · Coinbase · Kraken · Deribit · CoinMarketCap · CoinMetrics · Algoros · Kote Charts · DefiLlama · Yahoo Finance · FRED · ForexFactory · Alternative.me.
-  Same closed-UTC data first: <b>Copy Quick Pack</b> for your 2-minute daily check, <b>Copy Deep Pack</b> for weekly or alert-triggered 3-stage reviews (<code>v1.3</code>).
+  Same closed-UTC data first: <b>Copy Quick Pack</b> for your 2-minute daily check, <b>Copy Deep Pack</b> for weekly or alert-triggered 3-stage reviews (<code>v1.3</code>), <b>Copy 2027 Vault Pack</b> for the <code>0.20 BTC</code> USDT Vault protocol (<code>v2.0</code>).
   <b>Refresh ⇢ rebuild</b> opens this repo's build workflow — press <b>Run workflow</b> (~15s), wait for Pages to deploy, then click <b>Re-read</b> (best-effort GitHub schedule; press <b>Refresh ⇢ rebuild</b> anytime for a fresh live pack).</p>
   <pre id="body" class="err">loading pack…</pre>
 </div>
@@ -68,6 +70,7 @@ const WORKFLOW = "https://github.com/aikeluargalee-tech/BTC-AI-Navigator/actions
 
 let DEEP_RAW = "";
 let QUICK_RAW = "";
+let VAULT_RAW = "";
 let VIEW_MODE = "quick";
 let LAST_AT = null;
 
@@ -87,11 +90,17 @@ function stamp(){
 function renderView(){
   $("copyQuick").classList.toggle("active-mode", VIEW_MODE === "quick");
   $("copyDeep").classList.toggle("active-mode", VIEW_MODE === "deep");
+  $("copyVault").classList.toggle("active-mode", VIEW_MODE === "vault");
   const isQ = VIEW_MODE === "quick";
-  $("body").textContent = isQ ? (QUICK_RAW || "Quick Pack failed to load — press Re-read or use Copy Deep Pack.") : DEEP_RAW;
-  $("body").className = (isQ && !QUICK_RAW) ? "err" : "";
+  const isV = VIEW_MODE === "vault";
+  const content = isQ ? (QUICK_RAW || "Quick Pack failed to load — press Re-read or use Copy Deep Pack.")
+    : isV ? (VAULT_RAW || "2027 Vault Pack failed to load — press Re-read or use Copy Deep Pack.")
+    : DEEP_RAW;
+  $("body").textContent = content;
+  $("body").className = ((isQ && !QUICK_RAW) || (isV && !VAULT_RAW)) ? "err" : "";
   $("copyQuick").disabled = !QUICK_RAW;
   $("copyDeep").disabled = !DEEP_RAW;
+  $("copyVault").disabled = !VAULT_RAW;
 }
 
 async function copyText(text, btn, label){
@@ -119,15 +128,17 @@ async function load(bust){
   if (bust){ btn.disabled = true; btn.textContent = "Re-reading…"; }
   try{
     const q = "?t=" + Date.now();
-    const [mdRes, qRes, jsRes] = await Promise.all([
+    const [mdRes, qRes, vRes, jsRes] = await Promise.all([
       fetch("pack.md" + q, {cache: "no-store"}),
       fetch("pack-quick.md" + q, {cache: "no-store"}),
+      fetch("pack-2027.md" + q, {cache: "no-store"}),
       fetch("pack.json" + q, {cache: "no-store"})
     ]);
     if (!mdRes.ok || !jsRes.ok) throw new Error("pack not built yet");
-    const [deepText, quickText, meta] = await Promise.all([
+    const [deepText, quickText, vaultText, meta] = await Promise.all([
       mdRes.text(),
       qRes.ok ? qRes.text() : Promise.resolve(""),
+      vRes.ok ? vRes.text() : Promise.resolve(""),
       jsRes.json()
     ]);
 
@@ -135,6 +146,7 @@ async function load(bust){
     const changed = DEEP_RAW && deepText !== DEEP_RAW ? deepText.length - DEEP_RAW.length : (DEEP_RAW ? 0 : null);
     DEEP_RAW = deepText;
     QUICK_RAW = quickText;
+    VAULT_RAW = vaultText;
 
     const pno = $("packno");
     if (meta.pack_no != null){
@@ -157,7 +169,7 @@ async function load(bust){
     renderView();
 
     const c = $("check");
-    let msg = `checked <b>${stamp()}</b> · ${ms} ms · Quick ${QUICK_RAW.length.toLocaleString()} chars · Deep ${DEEP_RAW.length.toLocaleString()} chars`;
+    let msg = `checked <b>${stamp()}</b> · ${ms} ms · Quick ${QUICK_RAW.length.toLocaleString()} chars · Deep ${DEEP_RAW.length.toLocaleString()} chars · Vault ${VAULT_RAW.length.toLocaleString()} chars`;
     if (changed === null) msg += " · first load";
     else if (changed === 0) msg += ` · unchanged since ${LAST_AT}`;
     else msg += ` · <b>changed: ${changed > 0 ? "+" : ""}${changed} chars</b>`;
@@ -177,6 +189,7 @@ async function load(bust){
     $("body").className = "err";
     $("copyQuick").disabled = true;
     $("copyDeep").disabled = true;
+    $("copyVault").disabled = true;
     $("check").textContent = `checked ${stamp()} · FAILED: ${e.message}`;
   }finally{
     if (bust){ btn.disabled = false; btn.textContent = "Re-read"; }
@@ -192,6 +205,11 @@ $("copyDeep").onclick = () => {
   VIEW_MODE = "deep";
   renderView();
   copyText(DEEP_RAW, $("copyDeep"), "Deep");
+};
+$("copyVault").onclick = () => {
+  VIEW_MODE = "vault";
+  renderView();
+  copyText(VAULT_RAW, $("copyVault"), "2027 Vault");
 };
 
 $("reread").onclick = () => load(true);
