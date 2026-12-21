@@ -284,6 +284,27 @@ def test_algoros_sopr_parser():
 
     assert _sources._parse_algoros_page("<html>broken</html>", now_s=now_s) == (None, None), "Broken HTML accepted"
 
+    # New Algoros SSR markup (Dec 2026+): <span class="label">As of <time datetime="YYYY-MM-DD">...</time> UTC</span>
+    now_dec21 = 1797831000  # 2026-12-21T05:30:00Z
+    new_html = (
+        '<div class="col" data-astro-cid-onbd5hg6>'
+        '<span class="label" data-astro-cid-onbd5hg6>As of <time datetime="2026-12-20" data-astro-cid-onbd5hg6>12/20/2026</time> UTC</span>'
+        '<span class="mono value" data-astro-cid-onbd5hg6>1.024</span></div>'
+        '<span>As of 12/21/2026, 01:37 UTC</span>'
+    )
+    nv, nts = _sources._parse_algoros_page(new_html, now_s=now_dec21)
+    assert nv == 1.024 and nts is not None and nts <= now_dec21, f"Failed new Algoros markup parse: {(nv, nts)}"
+
+    new_html_fallback_ts = new_html.replace("<span>As of 12/21/2026, 01:37 UTC</span>", "")
+    nv_fb, nts_fb = _sources._parse_algoros_page(new_html_fallback_ts, now_s=now_dec21)
+    assert nv_fb == 1.024 and nts_fb is not None and nts_fb <= now_dec21, f"Failed new Algoros fallback date parse: {(nv_fb, nts_fb)}"
+
+    new_html_bad_range = new_html.replace("1.024", "42.0")
+    assert _sources._parse_algoros_page(new_html_bad_range, now_s=now_dec21) == (None, None), "Out-of-range new Algoros value accepted"
+
+    new_html_future = new_html.replace("12/21/2026", "12/29/2026")
+    assert _sources._parse_algoros_page(new_html_future, now_s=now_dec21) == (None, None), "Future new Algoros timestamp accepted"
+
 
 def test_volume_profile_bins_and_7d():
     """volume_profile() returns ascending bins and pack.build() emits both 30D and 7D profiles."""

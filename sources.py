@@ -732,18 +732,25 @@ def _parse_algoros_page(html, now_s=None, min_val=0.1, max_val=10.0):
         return None, None
     now_s = int(now_s if now_s is not None else time.time())
     m_val = re.search(
-        r'<span class="label"[^>]*>Today</span>\s*<span class="mono value"[^>]*>([^<]+)</span>',
+        r'<span class="label"[^>]*>(?:Today|As of\s+<time[^>]*datetime="(\d{4}-\d{2}-\d{2})"[^>]*>[^<]+</time>\s*UTC)</span>'
+        r'\s*<span class="mono value"[^>]*>([^<]+)</span>',
         html,
     )
+    if not m_val:
+        return None, None
     m_ts = re.search(r"As of (\d{2}/\d{2}/\d{4}),\s*(\d{2}:\d{2})\s*UTC", html)
-    if not (m_val and m_ts):
+    label_date = m_val.group(1)
+    if not m_ts and not label_date:
         return None, None
     try:
-        raw = m_val.group(1).strip().replace("$", "").replace(",", "").replace("\u2212", "-")
+        raw = m_val.group(2).strip().replace("$", "").replace(",", "").replace("\u2212", "-")
         val = float(raw)
         if not (min_val <= val <= max_val):
             return None, None
-        dt = datetime.strptime(f"{m_ts.group(1)} {m_ts.group(2)}", "%m/%d/%Y %H:%M").replace(tzinfo=timezone.utc)
+        if m_ts:
+            dt = datetime.strptime(f"{m_ts.group(1)} {m_ts.group(2)}", "%m/%d/%Y %H:%M").replace(tzinfo=timezone.utc)
+        else:
+            dt = datetime.strptime(label_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
         ts = int(dt.timestamp())
         if ts > now_s + 300:
             return None, None
