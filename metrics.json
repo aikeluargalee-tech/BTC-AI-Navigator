@@ -1,19 +1,19 @@
 {
   "schema_version": "1.0",
   "source": "BTC-AI-Navigator",
-  "pack_no": 84,
+  "pack_no": 85,
   "pack_version": "navigator v1.3",
-  "built": "2026-12-21 05:14:29 UTC / 2026-12-21 13:14:29 SGT",
-  "built_ts": 1797830069,
+  "built": "2026-12-21 05:44:54 UTC / 2026-12-21 13:44:54 SGT",
+  "built_ts": 1797831894,
   "as_of": "2026-12-17 00:00:00 UTC / 2026-12-17 08:00:00 SGT",
   "as_of_ts": 1797465600,
-  "newest_ts": 1797830061,
-  "complete": false,
+  "newest_ts": 1797831886,
+  "complete": true,
   "core_complete": true,
-  "full_complete": false,
+  "full_complete": true,
   "build_cadence": {
-    "snapshots_7d": 19,
-    "median_gap_h": 6.07,
+    "snapshots_7d": 20,
+    "median_gap_h": 6.25,
     "expected_max_age_h": 2.0
   },
   "sections": [
@@ -21,20 +21,20 @@
       "id": "structure",
       "title": "1 STRUCTURE · own closed UTC klines",
       "stamp": 1797825600,
-      "age_h": 1.2,
+      "age_h": 1.7,
       "status": "OK"
     },
     {
       "id": "spot_flow",
       "title": "2 SPOT FLOW & BOOK · executed + L2",
-      "stamp": 1797830060,
+      "stamp": 1797831886,
       "age_h": 0.0,
       "status": "OK"
     },
     {
       "id": "derivs",
       "title": "3 DERIVS · OKX + Deribit + CMC",
-      "stamp": 1797830061,
+      "stamp": 1797831886,
       "age_h": 0.0,
       "status": "OK"
     },
@@ -42,34 +42,31 @@
       "id": "onchain",
       "title": "4 ON-CHAIN · CoinMetrics + Algoros + Kote",
       "stamp": 1797724800,
-      "age_h": 29.2,
+      "age_h": 29.7,
       "status": "OK"
     },
     {
       "id": "flows",
       "title": "5 FLOWS · ETF + Stablecoins",
       "stamp": 1797552000,
-      "age_h": 77.2,
+      "age_h": 77.7,
       "status": "OK"
     },
     {
       "id": "macro",
       "title": "6 MACRO · Yahoo + FRED",
       "stamp": 1797465600,
-      "age_h": 101.2,
+      "age_h": 101.7,
       "status": "OK"
     }
   ],
   "flags": [
     "Every kline-derived indicator uses CLOSED UTC bars only (forming candles excluded); live spot tickers, L2 books, DVOL, and Algoros SOPR reflect current-session snapshots",
     "Derived values say DERIVED; estimated liquidation figures say ESTIMATED and are strictly separate from visible L2 order books",
-    "Two paid-only on-chain pillars (real-time SOPR and exchange netflow) remain declared as gaps — not zeros",
-    "Gaps: sopr, sth_sopr"
+    "SOPR suite uses Algoros single-ledger daily node; exchange netflow and Kote cycle/on-chain metrics use Kote Charts (independent closed-UTC-day ledger)",
+    "Gaps: none"
   ],
-  "gaps": [
-    "sopr",
-    "sth_sopr"
-  ],
+  "gaps": [],
   "structure": {
     "venue": "binance",
     "symbol": "BTCUSDT",
@@ -86,8 +83,8 @@
       "ema21": 49359.93,
       "dist_sma200_pct": -32.56,
       "dist_ema21_pct": -5.91,
-      "live_dist_sma200_pct": -33.7,
-      "live_dist_ema21_pct": -7.49,
+      "live_dist_sma200_pct": -33.79,
+      "live_dist_ema21_pct": -7.62,
       "atr14": 2905.83,
       "atr14_pct": 6.26,
       "adx14": 45.0,
@@ -227,13 +224,13 @@
         "low": 43817.8,
         "high": 47478.0,
         "close_pos_pct": 48.2,
-        "live_pos_pct": 50.3
+        "live_pos_pct": 48.7
       },
       "range_60": {
         "low": 42507.0,
         "high": 48745.12,
         "close_pos_pct": 49.3,
-        "live_pos_pct": 50.6
+        "live_pos_pct": 49.6
       },
       "pivots": {
         "highs": [
@@ -1488,18 +1485,18 @@
     }
   },
   "spot_flow": {
-    "ts": 1797830060,
+    "ts": 1797831886,
     "venues": {
-      "binance": 45660.46,
-      "coinbase": 45620.98,
-      "kraken": 45624.2,
-      "okx": 45658.4
+      "binance": 45600.71,
+      "coinbase": 45559.25,
+      "kraken": 45558.7,
+      "okx": 45599.7
     },
-    "live_spot_ref": 45660.46,
-    "venue_spread_pct": 0.0865,
+    "live_spot_ref": 45600.71,
+    "venue_spread_pct": 0.0922,
     "venues_agree": true,
-    "coinbase_premium_usd": -39.48,
-    "coinbase_premium_bps": -8.65,
+    "coinbase_premium_usd": -41.46,
+    "coinbase_premium_bps": -9.09,
     "coinbase_premium_24h_avg_bps": -7.87,
     "coinbase_premium_7d_avg_bps": -10.42,
     "coinbase_premium_24h_samples": 24,
@@ -1522,118 +1519,118 @@
       "okx_endpoint_used": "books-full",
       "bands": {
         "0.5": {
-          "bid_btc": 497.851,
-          "ask_btc": 468.713,
-          "imb_pct": 3.01
+          "bid_btc": 503.27,
+          "ask_btc": 455.262,
+          "imb_pct": 5.01
         },
         "1.0": {
-          "bid_btc": 743.608,
-          "ask_btc": 717.741,
-          "imb_pct": 1.77
+          "bid_btc": 766.448,
+          "ask_btc": 715.687,
+          "imb_pct": 3.42
         },
         "2.0": {
-          "bid_btc": 1282.918,
-          "ask_btc": 822.229,
-          "imb_pct": 21.88
+          "bid_btc": 1314.749,
+          "ask_btc": 813.664,
+          "imb_pct": 23.54
         }
       },
       "top_bid_wall": {
         "price": 45000.0,
-        "btc": 324.084,
+        "btc": 324.961,
         "venue": "okx"
       },
       "top_ask_wall": {
         "price": 46800.0,
-        "btc": 104.847,
+        "btc": 104.887,
         "venue": "okx"
       }
     }
   },
   "derivs": {
-    "ts": 1797830061,
+    "ts": 1797831886,
     "funding_8h_pct": {
-      "okx": 0.004355,
-      "deribit": 0.000764,
-      "cmc_avg": 0.002719,
+      "okx": 0.004066,
+      "deribit": 0.000451,
+      "cmc_avg": 0.00227,
       "cmc_avg_scope": "all_crypto_mcap_gte_50m"
     },
-    "okx_funding_percentile_90d": 52.2,
+    "okx_funding_percentile_90d": 50.4,
     "okx_funding_samples": 270,
     "open_interest": {
-      "okx_btc": 31189.755,
-      "okx_usd": 1423356922.51,
-      "deribit_btc": 15553.386,
-      "deribit_usd": 709578930.0,
+      "okx_btc": 31456.681,
+      "okx_usd": 1433767208.97,
+      "deribit_btc": 15607.94,
+      "deribit_usd": 711098360.0,
       "okx_4h_delta_btc": 957.661,
       "okx_4h_delta_pct": 3.165,
       "okx_24h_delta_btc": -401.832,
       "okx_24h_delta_pct": -1.271
     },
     "basis_pct": {
-      "okx": -0.0506,
-      "deribit": 0.015
+      "okx": -0.0504,
+      "deribit": 0.0208
     },
-    "okx_perp_price": 45635.4,
+    "okx_perp_price": 45579.1,
     "perp_cvd_btc": {
       "7d": -2546.23,
       "30d": -22077.15
     },
     "okx_top_trader": {
-      "ls_ratio": 1.799,
-      "long_pct": 64.27
+      "ls_ratio": 1.849,
+      "long_pct": 64.91
     },
     "options": {
-      "dvol": 69.69,
+      "dvol": 69.94,
       "dvol_percentile": 96.4,
       "dvol_window_days": 251,
-      "variance_premium": -15.19,
-      "iv_rv_spread_vol_pts": -15.19,
+      "variance_premium": -14.94,
+      "iv_rv_spread_vol_pts": -14.94,
       "iv_rv_spread_units": "vol_pts",
       "target_expiry": "1JAN27",
       "dte": 11.1,
-      "atm_iv": 68.63,
-      "wing_skew": 8.69,
+      "atm_iv": 68.76,
+      "wing_skew": 8.77,
       "skew_method": "approx_25d_bs",
       "skew_put_strike": 42000.0,
-      "skew_put_iv": 74.94,
+      "skew_put_iv": 75.11,
       "skew_put_oi": 1443.5,
       "skew_call_strike": 50000.0,
-      "skew_call_iv": 66.25,
-      "skew_call_oi": 1128.0,
-      "total_oi_contracts": 481992.0,
+      "skew_call_iv": 66.34,
+      "skew_call_oi": 1128.6,
+      "total_oi_contracts": 482025.0,
       "upcoming_expiries": [
         {
           "expiry": "21DEC26",
           "dte": 0.1,
-          "oi_contracts": 3308
+          "oi_contracts": 3314
         },
         {
           "expiry": "25DEC26",
           "dte": 4.1,
-          "oi_contracts": 209906
+          "oi_contracts": 209889
         },
         {
           "expiry": "1JAN27",
           "dte": 11.1,
-          "oi_contracts": 11190
+          "oi_contracts": 11194
         }
       ],
       "largest_expiry": {
         "expiry": "25DEC26",
         "dte": 4.1,
-        "oi_contracts": 209906
+        "oi_contracts": 209889
       }
     },
     "liquidations_estimated_cmc": {
       "scope": "all_crypto",
-      "total_24h_usd": 487392737.25,
-      "longs_24h_usd": 396194450.03,
-      "shorts_24h_usd": 91198287.22,
-      "change_24h_pct": 254.74,
+      "total_24h_usd": 487429697.78,
+      "longs_24h_usd": 395946025.31,
+      "shorts_24h_usd": 91483672.47,
+      "change_24h_pct": 258.74,
       "shorts_cluster_24h": 46530.75,
       "longs_cluster_24h": 41243.25,
       "magnet_7d": 49252.95,
-      "above_share_pct": 50.55
+      "above_share_pct": 50.4
     }
   },
   "onchain": {
@@ -1642,27 +1639,27 @@
     "price_ts": 1797724800,
     "mvrv_ts": 1797724800,
     "realised_price_ts": 1797724800,
-    "algoros_ts": null,
+    "algoros_ts": 1797817020,
     "price_usd": 46324.26,
     "price_30d_pct": -21.29,
     "mvrv": 0.9302,
     "mvrv_30d_pct": -15.82,
-    "mvrv_z_score": null,
+    "mvrv_z_score": -0.11,
     "realised_price_derived_usd": 49802.98,
     "price_to_realised_ratio": 0.9302,
-    "live_spot_to_realised_ratio": 0.9168,
-    "live_spot_vs_realised_pct": -8.32,
-    "sth_realized_price_usd": null,
+    "live_spot_to_realised_ratio": 0.9156,
+    "live_spot_vs_realised_pct": -8.44,
+    "sth_realized_price_usd": 57921.0,
     "active_addresses": 520055.0,
     "active_addresses_30d_pct": -29.68,
     "miner_issuance_usd": 19687811.13,
     "miner_issuance_30d_pct": -26.68,
-    "sopr": null,
-    "asopr": null,
-    "sth_sopr": null,
-    "lth_sopr": null,
-    "sopr_source": null,
-    "sopr_ts": null,
+    "sopr": 1.024,
+    "asopr": 1.079,
+    "sth_sopr": 0.995,
+    "lth_sopr": 3.082,
+    "sopr_source": "algoros",
+    "sopr_ts": 1797817020,
     "exchange_netflow": -4575.73,
     "exchange_netflow_source": "kote",
     "exchange_netflow_ts": 1797638400,
@@ -1714,8 +1711,8 @@
     },
     "dxy": {
       "ts": 1797811200,
-      "value": 106.34,
-      "change_5d_pct": 0.4,
+      "value": 106.31,
+      "change_5d_pct": 0.37,
       "source": "Yahoo",
       "provisional": true
     },
@@ -1737,12 +1734,12 @@
     },
     "usd_calendar": {
       "status": "OK",
-      "fetched_ts": 1797830063,
+      "fetched_ts": 1797831888,
       "source": "ForexFactory",
       "reason": null,
       "next_high_ts": 1798032600,
       "next_high_title": "Core PCE Price Index m/m",
-      "next_high_minutes": 3375.5,
+      "next_high_minutes": 3345.1,
       "events": [
         {
           "ts": 1797951600,
@@ -1793,7 +1790,7 @@
           "category": "options_expiry",
           "timestamp_utc": "2026-12-25T08:00:00Z",
           "ts": 1798185600,
-          "hours_to_event": 98.8
+          "hours_to_event": 98.3
         },
         {
           "name": "US Non-Farm Payrolls (Dec 2026)",
@@ -1801,7 +1798,7 @@
           "category": "macro",
           "timestamp_utc": "2027-01-08T13:30:00Z",
           "ts": 1799415000,
-          "hours_to_event": 440.3
+          "hours_to_event": 439.8
         },
         {
           "name": "US CPI (Dec 2026)",
@@ -1809,7 +1806,7 @@
           "category": "macro",
           "timestamp_utc": "2027-01-13T13:30:00Z",
           "ts": 1799847000,
-          "hours_to_event": 560.3
+          "hours_to_event": 559.8
         },
         {
           "name": "FOMC Rate Decision",
@@ -1817,7 +1814,7 @@
           "category": "central_bank",
           "timestamp_utc": "2027-01-27T19:00:00Z",
           "ts": 1801076400,
-          "hours_to_event": 901.8
+          "hours_to_event": 901.3
         },
         {
           "name": "Deribit Q1 Quarterly Options Expiry",
@@ -1825,7 +1822,7 @@
           "category": "options_expiry",
           "timestamp_utc": "2027-03-26T08:00:00Z",
           "ts": 1806048000,
-          "hours_to_event": 2282.8
+          "hours_to_event": 2282.3
         }
       ]
     },
@@ -1843,18 +1840,18 @@
   },
   "delta_24h": {
     "ref_ts": 1797704489,
-    "hours_ago": 34.88,
-    "spot_pct": -2.251,
+    "hours_ago": 35.39,
+    "spot_pct": -2.379,
     "cb_prem_prev_bps": -8.79,
-    "cb_prem_now_bps": -8.65,
+    "cb_prem_now_bps": -9.09,
     "cvd_24h_prev_btc": 1440.31,
     "cvd_24h_now_btc": 216.13,
     "okx_funding_prev_pct": 0.006741,
-    "okx_funding_now_pct": 0.004355,
-    "okx_oi_delta_btc": -1240.397,
-    "dvol_delta_pts": 1.98,
-    "wing_skew_delta_pts": -0.19,
+    "okx_funding_now_pct": 0.004066,
+    "okx_oi_delta_btc": -973.471,
+    "dvol_delta_pts": 2.23,
+    "wing_skew_delta_pts": -0.11,
     "l2_imb_1pct_prev": -1.47,
-    "l2_imb_1pct_now": 1.77
+    "l2_imb_1pct_now": 3.42
   }
 }
