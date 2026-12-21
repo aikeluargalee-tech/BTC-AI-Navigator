@@ -701,6 +701,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     okx_ex = extras.get("okx-derivs") or {}
     der_ex = extras.get("deribit-derivs") or {}
     cmc_ex = extras.get("cmc") or {}
+    cg_ex = extras.get("coinglass-btc") or {}
     s3_stamp = max(okx_ex.get("ts") or 0, der_ex.get("ts") or 0, cmc_ex.get("ts") or 0)
 
     # Multi-venue funding
@@ -711,6 +712,11 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     if der_ex.get("perp_funding_8h_pct") is not None:
         dfr = der_ex["perp_funding_8h_pct"]
         f_parts.append(f"Deribit {fmt_signed(dfr, 4, '%')} (ann {fmt_signed(dfr * 3 * 365, 1, '%')})")
+    if cg_ex.get("btc_funding_8h_pct") is not None:
+        cgf = cg_ex["btc_funding_8h_pct"]
+        cga = cg_ex.get("btc_funding_ann_pct")
+        ann_s = f" (ann {fmt_signed(cga, 1, '%')})" if cga is not None else ""
+        f_parts.append(f"CoinGlass BTC-only avg {fmt_signed(cgf, 4, '%')}{ann_s}")
     if cmc_ex.get("cmc_funding_avg_pct") is not None:
         f_parts.append(f"CMC all-crypto avg (mcap >= $50M) {fmt_signed(cmc_ex['cmc_funding_avg_pct'], 4, '%')}")
     if f_parts:
@@ -737,6 +743,29 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         oi_parts.append(f"Deribit {der_ex['perp_oi_btc']:,.0f} BTC ({fmt_usd(der_ex['perp_oi_usd'])})")
     if oi_parts:
         s3_lines.append("- Perpetual Open Interest: " + " · ".join(oi_parts))
+    if cg_ex.get("global_oi_usd") is not None:
+        cg_oi_details = []
+        if cg_ex.get("global_oi_24h_pct") is not None:
+            cg_oi_details.append(f"24H {fmt_signed(cg_ex['global_oi_24h_pct'], 2, '%')}")
+        if cg_ex.get("oi_mcap_pctl") is not None:
+            cg_oi_details.append(f"OI/MCap 1Y pctl {cg_ex['oi_mcap_pctl']:.1f}")
+        if cg_ex.get("fut_spot_vol_ratio") is not None:
+            cg_oi_details.append(f"Fut/Spot vol {cg_ex['fut_spot_vol_ratio']:.2f}x")
+        det_s = f" ({' · '.join(cg_oi_details)})" if cg_oi_details else ""
+        s3_lines.append(f"- Global BTC Futures OI (CoinGlass all-venues): {fmt_usd(cg_ex['global_oi_usd'])}{det_s}")
+    if (
+        cg_ex.get("global_spot_net_24h_usd") is not None
+        or cg_ex.get("global_fut_net_24h_usd") is not None
+        or cg_ex.get("global_taker_buy_pct") is not None
+    ):
+        gf_parts = []
+        if cg_ex.get("global_spot_net_24h_usd") is not None:
+            gf_parts.append(f"Spot {fmt_signed_usd(cg_ex['global_spot_net_24h_usd'], 1)}")
+        if cg_ex.get("global_fut_net_24h_usd") is not None:
+            gf_parts.append(f"Futures {fmt_signed_usd(cg_ex['global_fut_net_24h_usd'], 1)}")
+        if cg_ex.get("global_taker_buy_pct") is not None:
+            gf_parts.append(f"Taker Buy {cg_ex['global_taker_buy_pct']:.1f}%")
+        s3_lines.append("- Global 24H Venue Netflow (CoinGlass BTC): " + " · ".join(gf_parts))
     if okx_ex.get("oi_4h_delta_btc") is not None or okx_ex.get("oi_24h_delta_btc") is not None:
         d_parts = []
         if okx_ex.get("oi_4h_delta_btc") is not None:
@@ -799,7 +828,15 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         lg_s = f" | largest overall: {lg[0]} ({lg[1]:.1f}d, {lg[2]:,d} contracts)" if lg and lg[1] is not None else ""
         s3_lines.append(f"- Upcoming Deribit option expiries (next 14D OI contracts): {up_s}{lg_s}")
 
-    # Liquidations (ESTIMATED — CoinMarketCap market-wide aggregate, strictly separate from visible L2 order book)
+    # Liquidations (CoinGlass BTC-only all-venues + CMC market-wide estimate, separate from visible L2 book)
+    if cg_ex.get("btc_liq_total_24h_usd") is not None and cg_ex["btc_liq_total_24h_usd"] > 0:
+        ct = cg_ex["btc_liq_total_24h_usd"]
+        cl = cg_ex.get("btc_liq_longs_24h_usd") or 0.0
+        cs = cg_ex.get("btc_liq_shorts_24h_usd") or 0.0
+        s3_lines.append(
+            f"- BTC-Only Liquidations 24H (CoinGlass all-venues): {fmt_usd(ct, 1)} "
+            f"(longs {fmt_usd(cl, 1)} / {cl / ct * 100.0:.0f}% · shorts {fmt_usd(cs, 1)})"
+        )
     if cmc_ex.get("liq_total") is not None and cmc_ex["liq_total"] > 0:
         lt = cmc_ex["liq_total"]
         ll = cmc_ex.get("liq_longs", 0.0)
@@ -825,8 +862,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         s3_lines.append("- Liquidation map key levels (ESTIMATED model, NOT order-book liquidity): " + " · ".join(parts))
 
     st3, ah3 = _section_status("derivs", s3_stamp, bool(s3_lines), now_ts)
-    sections_meta.append({"id": "derivs", "title": "3 DERIVS · OKX + Deribit + CMC", "stamp": s3_stamp, "age_h": ah3, "status": st3})
-    md_sections.append(("## 3 DERIVATIVES & POSITIONING · OKX + Deribit + CMC", s3_lines))
+    sections_meta.append({"id": "derivs", "title": "3 DERIVS · OKX + Deribit + CMC + CoinGlass", "stamp": s3_stamp, "age_h": ah3, "status": st3})
+    md_sections.append(("## 3 DERIVATIVES & POSITIONING · OKX + Deribit + CMC + CoinGlass", s3_lines))
 
     lg_raw = der_ex.get("largest_expiry")
     m_derivs = {
@@ -834,6 +871,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "funding_8h_pct": {
             "okx": _num(okx_ex.get("funding_pct"), 6),
             "deribit": _num(der_ex.get("perp_funding_8h_pct"), 6),
+            "coinglass_btc_avg": _num(cg_ex.get("btc_funding_8h_pct"), 6),
             "cmc_avg": _num(cmc_ex.get("cmc_funding_avg_pct"), 6),
             "cmc_avg_scope": "all_crypto_mcap_gte_50m",
         },
@@ -844,6 +882,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "okx_usd": _num(okx_ex.get("oi_usd"), 2),
             "deribit_btc": _num(der_ex.get("perp_oi_btc"), 3),
             "deribit_usd": _num(der_ex.get("perp_oi_usd"), 2),
+            "coinglass_global_usd": _num(cg_ex.get("global_oi_usd"), 2),
+            "coinglass_global_24h_pct": _num(cg_ex.get("global_oi_24h_pct"), 4),
+            "coinglass_oi_mcap_pctl": _num(cg_ex.get("oi_mcap_pctl"), 2),
             "okx_4h_delta_btc": _num(okx_ex.get("oi_4h_delta_btc"), 3),
             "okx_4h_delta_pct": _num(okx_ex.get("oi_4h_delta_pct"), 3),
             "okx_24h_delta_btc": _num(okx_ex.get("oi_24h_delta_btc"), 3),
@@ -900,6 +941,28 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "magnet_7d": _num(cmc_ex.get("liq_est_magnet_7d"), 2),
             "above_share_pct": _num(cmc_ex.get("liq_est_above_share_pct"), 2),
         },
+        "coinglass_btc_global": (
+            {
+                "source": "coinglass",
+                "scope": "btc_all_venues",
+                "ts": int(cg_ex["ts"]) if cg_ex.get("ts") else None,
+                "global_oi_usd": _num(cg_ex.get("global_oi_usd"), 2),
+                "global_oi_24h_pct": _num(cg_ex.get("global_oi_24h_pct"), 4),
+                "oi_mcap_pctl": _num(cg_ex.get("oi_mcap_pctl"), 2),
+                "btc_funding_8h_pct": _num(cg_ex.get("btc_funding_8h_pct"), 6),
+                "btc_funding_ann_pct": _num(cg_ex.get("btc_funding_ann_pct"), 4),
+                "btc_liq_total_24h_usd": _num(cg_ex.get("btc_liq_total_24h_usd"), 2),
+                "btc_liq_longs_24h_usd": _num(cg_ex.get("btc_liq_longs_24h_usd"), 2),
+                "btc_liq_shorts_24h_usd": _num(cg_ex.get("btc_liq_shorts_24h_usd"), 2),
+                "btc_liq_short_share_pct": _num(cg_ex.get("btc_liq_short_share_pct"), 2),
+                "fut_spot_vol_ratio": _num(cg_ex.get("fut_spot_vol_ratio"), 2),
+                "global_spot_net_24h_usd": _num(cg_ex.get("global_spot_net_24h_usd"), 2),
+                "global_fut_net_24h_usd": _num(cg_ex.get("global_fut_net_24h_usd"), 2),
+                "global_taker_buy_pct": _num(cg_ex.get("global_taker_buy_pct"), 2),
+            }
+            if cg_ex.get("global_oi_usd") is not None or cg_ex.get("btc_liq_total_24h_usd") is not None
+            else None
+        ),
     }
 
     # ------------------------------------------------------------ 4. ON-CHAIN & VALUATION

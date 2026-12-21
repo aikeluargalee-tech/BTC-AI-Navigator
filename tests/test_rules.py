@@ -233,6 +233,7 @@ def test_standard_data_feed_exports():
         assert etf.get("window_20d_start") and etf.get("window_20d_end"), "Expected explicit 20D start/end dates"
 
     assert "fear_greed" in metrics["macro"], "Missing fear_greed key in macro"
+    assert "coinglass_btc_global" in metrics["derivs"], "Missing coinglass_btc_global key in derivs"
     fg = metrics["macro"]["fear_greed"]
     if fg is not None:
         assert isinstance(fg.get("value"), int) and 0 <= fg["value"] <= 100, f"Invalid fear_greed value: {fg}"
@@ -780,6 +781,51 @@ def test_vault_2027_and_audit_assets():
     pm_data = _data_section()
     if pm_data is not None:
         assert v_data == pm_data.strip() + "\n", "pack-2027.md and pack.md must share byte-identical data sections"
+
+
+def test_coinglass_btc_overview_parser():
+    """CoinGlass BTC overview __NEXT_DATA__ parser must validate ranges, reject missing blobs and future timestamps."""
+    import sources as _sources
+
+    now_s = 1797834000  # 2026-12-21T06:20:00Z
+    payload = {
+        "props": {
+            "pageProps": {
+                "snap": {
+                    "updateTime": (now_s - 300) * 1000,
+                    "openInterest": 35120000000.0,
+                    "oiChangePercent24h": -1.31,
+                    "oiMcapPct": 92.0,
+                    "fundingRate": 0.001949,
+                    "fundingRateAnnualized": 2.13,
+                    "spotVolUsd": 3680000000.0,
+                    "futuresVolUsd": 50540000000.0,
+                    "liquidation24h": {"long": 97010000.0, "short": 43770000.0},
+                    "flow24h": {"spotNet": -83390000.0, "futNet": -415430000.0, "takerBuyPct": 49.52},
+                }
+            }
+        }
+    }
+    html = f'<html><body><script id="__NEXT_DATA__" type="application/json">{json.dumps(payload)}</script></body></html>'
+    got = _sources._parse_coinglass_btc_overview(html, now_s=now_s)
+    assert got is not None, "Failed valid CoinGlass overview parse"
+    assert got["global_oi_usd"] == 35120000000.0
+    assert got["btc_liq_total_24h_usd"] == 140780000.0
+    assert abs(got["fut_spot_vol_ratio"] - 13.73) <= 0.05
+    assert got["btc_funding_8h_pct"] == 0.001949
+
+    assert _sources._parse_coinglass_btc_overview("<html>no next data</html>", now_s=now_s) is None
+
+    bad_payload = json.loads(json.dumps(payload))
+    bad_payload["props"]["pageProps"]["snap"]["openInterest"] = 500.0  # out of range
+    bad_payload["props"]["pageProps"]["snap"]["liquidation24h"] = {}
+    bad_html = f'<script id="__NEXT_DATA__">{json.dumps(bad_payload)}</script>'
+    assert _sources._parse_coinglass_btc_overview(bad_html, now_s=now_s) is None
+
+    fut_payload = json.loads(json.dumps(payload))
+    fut_payload["props"]["pageProps"]["snap"]["updateTime"] = (now_s + 3600) * 1000
+    fut_html = f'<script id="__NEXT_DATA__">{json.dumps(fut_payload)}</script>'
+    assert _sources._parse_coinglass_btc_overview(fut_html, now_s=now_s) is None
 
 
 if __name__ == "__main__":

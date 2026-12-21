@@ -689,6 +689,127 @@ def cmc_derivs_and_etf(con):
     return CollectResult("cmc", bool(extra), now_s, len(extra), note="; ".join(notes), extra=extra)
 
 
+def _cg_num(val, lo=None, hi=None):
+    """Coerce CoinGlass numeric value safely with optional inclusive range bounds."""
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        fv = float(val)
+    except (TypeError, ValueError):
+        return None
+    if fv != fv or fv in (float("inf"), float("-inf")):
+        return None
+    if lo is not None and fv < lo:
+        return None
+    if hi is not None and fv > hi:
+        return None
+    return fv
+
+
+def _parse_coinglass_btc_overview(html, now_s=None):
+    """Parse BTC-only all-venue derivatives metrics from CoinGlass __NEXT_DATA__ blob."""
+    if not html:
+        return None
+    now_s = int(now_s if now_s is not None else time.time())
+    m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S)
+    if not m:
+        return None
+    try:
+        blob = json.loads(m.group(1))
+        snap = (((blob.get("props") or {}).get("pageProps") or {}).get("snap")) or {}
+    except Exception:
+        return None
+    if not isinstance(snap, dict) or not snap:
+        return None
+
+    upd_raw = snap.get("updateTime")
+    src_ts = now_s
+    if upd_raw is not None:
+        try:
+            u = int(upd_raw)
+            src_ts = u // 1000 if u > 10**11 else u
+        except (TypeError, ValueError):
+            return None
+        if src_ts > now_s + 300:
+            return None
+
+    liq = snap.get("liquidation24h") or {}
+    flow = snap.get("flow24h") or {}
+
+    global_oi_usd = _cg_num(snap.get("openInterest"), 1e8, 1e12)
+    global_oi_24h_pct = _cg_num(snap.get("oiChangePercent24h"), -95.0, 500.0)
+    oi_mcap_pctl = _cg_num(snap.get("oiMcapPct"), 0.0, 100.0)
+    btc_funding_8h_pct = _cg_num(snap.get("fundingRate"), -1.0, 1.0)
+    btc_funding_ann_pct = _cg_num(snap.get("fundingRateAnnualized"), -5000.0, 5000.0)
+
+    liq_long = _cg_num(liq.get("long"), 0.0, 5e10)
+    liq_short = _cg_num(liq.get("short"), 0.0, 5e10)
+    liq_total = None
+    liq_short_share = None
+    if liq_long is not None and liq_short is not None:
+        tot = liq_long + liq_short
+        if 0.0 <= tot <= 5e10:
+            liq_total = round(tot, 2)
+            liq_short_share = round(liq_short / tot * 100.0, 2) if tot > 0 else 0.0
+
+    spot_vol = _cg_num(snap.get("spotVolUsd"), 0.0, 1e13)
+    fut_vol = _cg_num(snap.get("futuresVolUsd"), 0.0, 1e13)
+    fut_spot_ratio = None
+    if spot_vol and fut_vol and spot_vol > 0:
+        r = fut_vol / spot_vol
+        if 0.0 < r <= 200.0:
+            fut_spot_ratio = round(r, 2)
+
+    spot_net_24h = _cg_num(flow.get("spotNet"), -1e11, 1e11)
+    fut_net_24h = _cg_num(flow.get("futNet"), -1e11, 1e11)
+    taker_buy_pct = _cg_num(flow.get("takerBuyPct"), 0.0, 100.0)
+
+    if global_oi_usd is None and liq_total is None:
+        return None
+
+    return {
+        "ts": src_ts,
+        "global_oi_usd": global_oi_usd,
+        "global_oi_24h_pct": global_oi_24h_pct,
+        "oi_mcap_pctl": oi_mcap_pctl,
+        "btc_funding_8h_pct": btc_funding_8h_pct,
+        "btc_funding_ann_pct": btc_funding_ann_pct,
+        "btc_liq_total_24h_usd": liq_total,
+        "btc_liq_longs_24h_usd": round(liq_long, 2) if liq_long is not None else None,
+        "btc_liq_shorts_24h_usd": round(liq_short, 2) if liq_short is not None else None,
+        "btc_liq_short_share_pct": liq_short_share,
+        "fut_spot_vol_ratio": fut_spot_ratio,
+        "global_spot_net_24h_usd": spot_net_24h,
+        "global_fut_net_24h_usd": fut_net_24h,
+        "global_taker_buy_pct": taker_buy_pct,
+    }
+
+
+def coinglass_btc_overview(con):
+    """Single-request CoinGlass BTC overview (__NEXT_DATA__): global BTC OI, BTC-only 24h liqs & funding."""
+    url = "https://www.coinglass.com/currencies/BTC"
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                ),
+                "Accept": "text/html,application/xhtml+xml",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+        parsed = _parse_coinglass_btc_overview(html, now_s=int(time.time()))
+        if not parsed:
+            return CollectResult("coinglass-btc", False, note="overview __NEXT_DATA__ missing or invalid")
+        return CollectResult("coinglass-btc", True, parsed["ts"], len(parsed), extra=parsed)
+    except Exception as e:
+        return CollectResult("coinglass-btc", False, note=f"{type(e).__name__}: {e}")
+
+
 # ---------------------------------------------------------------- 4. ON-CHAIN (CoinMetrics)
 
 CM_METRICS = ["CapMVRVCur", "CapMrktCurUSD", "PriceUSD", "AdrActCnt", "IssTotUSD"]
