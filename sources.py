@@ -1056,6 +1056,11 @@ FRED_SERIES = {
     "DTWEXBGS": "Broad dollar index (FRED)",
     "VIXCLS": "VIX (FRED)",
     "SP500": "S&P 500 (FRED)",
+    "WALCL": "Fed total assets (USD millions, weekly)",
+    "WTREGEN": "US Treasury General Account (USD millions, weekly)",
+    "RRPONTSYD": "ON RRP balance (USD billions, daily)",
+    "BAMLH0A0HYM2": "US High Yield OAS credit spread %",
+    "ECBDFR": "ECB deposit facility rate %",
 }
 
 

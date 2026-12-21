@@ -1284,6 +1284,50 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     _, m_vix = _macro_line("VIX", "YF_VIX", "VIXCLS", dp=2)
     spx_rows, m_spx = _macro_line("S&P 500", "YF_SPX", "SP500", dp=2)
 
+    # T01 / T04 FRED Liquidity & Credit series (WALCL/WTREGEN in $M, RRPONTSYD in $B)
+    def _latest_fred(sid):
+        rows = S.series(con, "macro", "series_id", sid, "value")
+        return rows[-1] if rows else (None, None)
+
+    walcl_ts, walcl_m = _latest_fred("WALCL")
+    tga_ts, tga_m = _latest_fred("WTREGEN")
+    rrp_ts, rrp_b = _latest_fred("RRPONTSYD")
+    hy_ts, hy_oas = _latest_fred("BAMLH0A0HYM2")
+    ecb_ts, ecb_dfr = _latest_fred("ECBDFR")
+    net_liq_b = None
+    if walcl_m is not None and tga_m is not None and rrp_b is not None:
+        net_liq_b = (walcl_m - tga_m) / 1000.0 - rrp_b
+    liq_parts = []
+    if net_liq_b is not None:
+        liq_parts.append(f"US Net Liq ${net_liq_b:,.1f}B (DERIVED: WALCL−TGA−RRP)")
+    if walcl_m is not None:
+        liq_parts.append(f"WALCL ${walcl_m / 1000.0:,.1f}B ({ymd(walcl_ts)})")
+    if tga_m is not None:
+        liq_parts.append(f"TGA ${tga_m / 1000.0:,.1f}B ({ymd(tga_ts)})")
+    if rrp_b is not None:
+        liq_parts.append(f"RRP ${rrp_b:,.1f}B ({ymd(rrp_ts)})")
+    if ecb_dfr is not None:
+        liq_parts.append(f"ECB DFR {ecb_dfr:.2f}% ({ymd(ecb_ts)})")
+    if hy_oas is not None:
+        liq_parts.append(f"HY OAS {hy_oas:.2f}% ({ymd(hy_ts)})")
+    if liq_parts:
+        s6_lines.append("- Liquidity & Credit (FRED): " + " · ".join(liq_parts))
+    else:
+        s6_lines.append("- Liquidity & Credit (FRED): UNAVAILABLE — WALCL/TGA/RRP/HY/ECB series not yet stored")
+    m_liq_credit = {
+        "net_liquidity_usd_b": _num(net_liq_b, 2),
+        "walcl_usd_b": _num(walcl_m / 1000.0 if walcl_m is not None else None, 2),
+        "walcl_ts": int(walcl_ts) if walcl_ts else None,
+        "tga_usd_b": _num(tga_m / 1000.0 if tga_m is not None else None, 2),
+        "tga_ts": int(tga_ts) if tga_ts else None,
+        "rrp_usd_b": _num(rrp_b, 2),
+        "rrp_ts": int(rrp_ts) if rrp_ts else None,
+        "hy_oas_pct": _num(hy_oas, 2),
+        "hy_oas_ts": int(hy_ts) if hy_ts else None,
+        "ecb_dfr_pct": _num(ecb_dfr, 2),
+        "ecb_dfr_ts": int(ecb_ts) if ecb_ts else None,
+    }
+
     # Derived 60D BTC-SPX correlation aligned by closed UTC date (exclude open/provisional SPX day)
     m_corr = None
     if spx_rows and d1:
@@ -1384,6 +1428,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "dxy": m_dxy,
         "vix": m_vix,
         "spx": m_spx,
+        "liquidity_and_credit": m_liq_credit,
         "btc_spx_corr": m_corr,
         "usd_calendar": m_usd_cal,
         "catalyst_schedule": m_cat_sched,

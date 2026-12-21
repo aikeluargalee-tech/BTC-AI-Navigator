@@ -871,6 +871,32 @@ def test_options_pc_and_max_pain():
     assert res["max_pain_expiry"] == "25DEC26"
 
 
+def test_fred_liquidity_and_credit_unit_math():
+    """WALCL/WTREGEN (millions) and RRPONTSYD (billions) must compute Net Liquidity in USD billions accurately."""
+    import tempfile
+    import pack as _pack
+    import sources as _sources
+    import store as _store
+
+    for sid in ("WALCL", "WTREGEN", "RRPONTSYD", "BAMLH0A0HYM2", "ECBDFR"):
+        assert sid in _sources.FRED_SERIES, f"Missing FRED series {sid}"
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "t.db"))
+        ts = 1797724800
+        _store.put_macro(con, "WALCL", [(ts, 6_800_000.0)])    # $6,800B
+        _store.put_macro(con, "WTREGEN", [(ts, 700_000.0)])    # $700B
+        _store.put_macro(con, "RRPONTSYD", [(ts, 100.0)])      # $100B
+        _store.put_macro(con, "BAMLH0A0HYM2", [(ts, 3.12)])
+        _store.put_macro(con, "ECBDFR", [(ts, 2.50)])
+        _, meta = _pack.build(con, {}, now_ts=ts + 3600, pack_no=1)
+        con.close()
+        lc = meta["metrics"]["macro"]["liquidity_and_credit"]
+        assert lc["net_liquidity_usd_b"] == 6000.0, f"Unexpected net liquidity: {lc}"
+        assert lc["hy_oas_pct"] == 3.12
+        assert lc["ecb_dfr_pct"] == 2.50
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
