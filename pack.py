@@ -565,19 +565,20 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             prem_usd = prices["coinbase"] - prices[ref_k]
             cb_prem_bps = (prem_usd / prices[ref_k]) * 10000.0 if prices[ref_k] else 0.0
             s2_lines.append(f"- Coinbase premium (Coinbase USD vs {ref_k} USDT, live): {fmt_signed(prem_usd, 2, ' USD')} ({fmt_signed(cb_prem_bps, 2, ' bps')})")
-            # Prefer continuous closed 1H Coinbase vs Binance klines when available (>=24 matched hours)
+            # Prefer continuous closed 1H Coinbase vs Binance klines when available (>=18 matched hours in last 24h)
             b_1h_map = {int(b[0]): b[4] for b in b_h1 if b[4] and b[4] > 0}
             cb_1h_map = {int(b[0]): b[4] for b in cb_h1 if b[4] and b[4] > 0}
             common_1h = sorted(set(b_1h_map) & set(cb_1h_map))
-            if len(common_1h) >= 24 and (now_ts - common_1h[-1]) <= 6 * 3600:
+            latest_ts = common_1h[-1] if common_1h else 0
+            w24 = [((cb_1h_map[t] / b_1h_map[t]) - 1.0) * 10000.0 for t in common_1h if t > latest_ts - 24 * 3600] if common_1h else []
+            w7d = [((cb_1h_map[t] / b_1h_map[t]) - 1.0) * 10000.0 for t in common_1h if t > latest_ts - 168 * 3600] if common_1h else []
+            if len(w24) >= 18 and (now_ts - latest_ts) <= 6 * 3600:
                 cb_roll_method = "closed_1h_klines"
-                prems_1h = [((cb_1h_map[t] / b_1h_map[t]) - 1.0) * 10000.0 for t in common_1h]
-                cb_24h_n = 24
-                cb_24h_avg = sum(prems_1h[-24:]) / 24.0
-                roll_parts = [f"24H avg {fmt_signed(cb_24h_avg, 2, ' bps')} (24/24h closed 1H)"]
-                cb_7d_w = prems_1h[-168:]
-                cb_7d_n = len(cb_7d_w)
-                cb_7d_avg = sum(cb_7d_w) / cb_7d_n
+                cb_24h_n = len(w24)
+                cb_24h_avg = sum(w24) / cb_24h_n
+                roll_parts = [f"24H avg {fmt_signed(cb_24h_avg, 2, ' bps')} ({cb_24h_n}/24h closed 1H)"]
+                cb_7d_n = len(w7d)
+                cb_7d_avg = sum(w7d) / cb_7d_n
                 roll_parts.append(f"7D avg {fmt_signed(cb_7d_avg, 2, ' bps')} ({cb_7d_n}/168h closed 1H)")
                 s2_lines.append("- Coinbase premium rolling (DERIVED continuous closed 1H klines): " + " · ".join(roll_parts))
             else:

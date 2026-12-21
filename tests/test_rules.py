@@ -682,7 +682,7 @@ def test_live_spot_parity_bs25d_and_continuous_cb_prem():
 
 
 def test_kline_continuity_in_store():
-    """Stored closed UTC klines in navigator.db must have zero missing steps across indicator lookback windows."""
+    """Primary Binance klines must have zero gaps; secondary Coinbase 1H allows brief exchange-maintenance halts."""
     db = ROOT / "navigator.db"
     if not db.exists():
         return
@@ -690,21 +690,26 @@ def test_kline_continuity_in_store():
 
     con = _store.connect(str(db))
     checks = [
-        ("binance", "BTCUSDT", "1Dutc", 86400, 30),
-        ("binance", "BTCUSDT", "4H", 14400, 60),
-        ("binance", "BTCUSDT", "1H", 3600, 720),
+        ("binance", "BTCUSDT", "1Dutc", 86400, 30, 0, 0),
+        ("binance", "BTCUSDT", "4H", 14400, 60, 0, 0),
+        ("binance", "BTCUSDT", "1H", 3600, 720, 0, 0),
     ]
     cb_1h = _store.get_klines(con, "coinbase", "BTC-USD", "1H")
     if len(cb_1h) >= 168:
-        checks.append(("coinbase", "BTC-USD", "1H", 3600, 168))
-    for venue, sym, iv, step, win in checks:
+        checks.append(("coinbase", "BTC-USD", "1H", 3600, 168, 4, 2))
+    for venue, sym, iv, step, win, max_total_missing, max_single_gap in checks:
         rows = _store.get_klines(con, venue, sym, iv, limit=win)
         gaps = [
             (rows[i][0], rows[i + 1][0], (rows[i + 1][0] - rows[i][0]) // step - 1)
             for i in range(len(rows) - 1)
             if rows[i + 1][0] - rows[i][0] != step
         ]
-        assert not gaps, f"Kline continuity gaps in {venue} {iv} (last {win}): {gaps[:3]}"
+        total_missing = sum(g[2] for g in gaps)
+        worst_gap = max((g[2] for g in gaps), default=0)
+        assert total_missing <= max_total_missing and worst_gap <= max_single_gap, (
+            f"Kline continuity gaps in {venue} {iv} (last {win}): total={total_missing} (max {max_total_missing}), "
+            f"worst={worst_gap} (max {max_single_gap}), gaps={gaps[:3]}"
+        )
     con.close()
 
 
