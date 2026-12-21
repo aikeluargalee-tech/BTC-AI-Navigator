@@ -58,6 +58,7 @@ def collect_all(con):
         ("fred", sources.fred_macro),
         ("usd-calendar", sources.usd_calendar),
         ("fear-greed", sources.fear_greed),
+        ("network", sources.mempool_and_tip_canary),
     ]
 
     results = {}
@@ -71,7 +72,7 @@ def collect_all(con):
             print(f"  [{tag}] {name:16s} rows={res.rows:<4d}{note}", file=sys.stderr)
 
     extras = {}
-    for k in ("live-spot", "order-books", "okx-derivs", "deribit-derivs", "cmc", "coinglass-btc", "algoros-sopr", "kote", "yahoo-macro", "usd-calendar", "fear-greed"):
+    for k in ("live-spot", "order-books", "okx-derivs", "deribit-derivs", "cmc", "coinglass-btc", "algoros-sopr", "kote", "yahoo-macro", "usd-calendar", "fear-greed", "network"):
         r = results.get(k)
         if r and r.ok:
             ex = dict(r.extra)

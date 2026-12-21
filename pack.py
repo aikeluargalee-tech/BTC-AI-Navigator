@@ -822,6 +822,13 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             f"- Deribit options ({der_ex.get('expiry', '?')}{dte_s}, >=7 DTE target): ATM IV {der_ex['atm_iv']:.1f}% · "
             f"{skew_txt} · total option OI {der_ex['oi_contracts']:,.0f} contracts"
         )
+        opt_extra_parts = []
+        if der_ex.get("put_call_oi_ratio") is not None:
+            opt_extra_parts.append(f"Put/Call OI ratio {der_ex['put_call_oi_ratio']:.3f}")
+        if der_ex.get("max_pain_usd") is not None:
+            opt_extra_parts.append(f"max pain ${der_ex['max_pain_usd']:,.0f} ({der_ex.get('max_pain_expiry', '?')})")
+        if opt_extra_parts:
+            s3_lines.append("- Deribit options positioning (DERIVED from live book summary): " + " · ".join(opt_extra_parts))
     if der_ex.get("upcoming_expiries"):
         up_s = " · ".join(f"{ex} ({dte:.1f}d): {oi:,d}" for ex, dte, oi in der_ex["upcoming_expiries"])
         lg = der_ex.get("largest_expiry")
@@ -920,6 +927,11 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "skew_call_iv": _num(der_ex.get("skew_call_iv"), 2),
             "skew_call_oi": _num(der_ex.get("skew_call_oi"), 1),
             "total_oi_contracts": _num(der_ex.get("oi_contracts"), 0),
+            "put_call_oi_ratio": _num(der_ex.get("put_call_oi_ratio"), 3),
+            "total_put_oi_contracts": _num(der_ex.get("total_put_oi_contracts"), 0),
+            "total_call_oi_contracts": _num(der_ex.get("total_call_oi_contracts"), 0),
+            "max_pain_usd": _num(der_ex.get("max_pain_usd"), 2),
+            "max_pain_expiry": der_ex.get("max_pain_expiry"),
             "upcoming_expiries": [
                 {"expiry": ex, "dte": _num(dte, 1), "oi_contracts": int(oi)}
                 for ex, dte, oi in (der_ex.get("upcoming_expiries") or [])
@@ -1394,6 +1406,64 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     ]
     md_sections.append(("## 7 COMPARABILITY & METHODOLOGY", s7_lines))
 
+    # ------------------------------------------------------------ 8. NETWORK & PLUMBING (mempool.space + blockstream.info)
+    net_ex = extras.get("network") or {}
+    s8_lines = []
+    m_network = None
+    if net_ex.get("status") in ("OK", "PARTIAL"):
+        fees = net_ex.get("fees_sat_vb")
+        mp_o = net_ex.get("mempool")
+        mn_o = net_ex.get("mining")
+        tc_o = net_ex.get("tip_canary") or {}
+        if fees:
+            s8_lines.append(
+                f"- Priority fees (mempool.space, sat/vB): fast {fees['fastest']} · 30m {fees['half_hour']} · "
+                f"1h {fees['hour']} · economy {fees['economy']} · min {fees['minimum']}"
+            )
+        if mp_o:
+            s8_lines.append(
+                f"- Mempool backlog (mempool.space): {mp_o['tx_count']:,d} txs · {mp_o['vsize_mb']:.2f} vMB · "
+                f"total fees {mp_o['total_fee_btc']:.4f} BTC"
+            )
+        if mn_o:
+            m_parts = []
+            if mn_o.get("hashrate_eh_s_latest") is not None:
+                h_s = f"{mn_o['hashrate_eh_s_latest']:,.1f} EH/s"
+                if mn_o.get("hashrate_eh_s_30d_change_pct") is not None:
+                    h_s += f" (30d {fmt_signed(mn_o['hashrate_eh_s_30d_change_pct'], 2, '%')})"
+                m_parts.append(f"hashrate {h_s}")
+            if mn_o.get("difficulty_progress_pct") is not None:
+                d_s = f"epoch {mn_o['difficulty_progress_pct']:.1f}% · est retarget {fmt_signed(mn_o.get('difficulty_est_change_pct'), 2, '%')} · {mn_o.get('difficulty_remaining_blocks', 0)} blocks left"
+                if mn_o.get("avg_block_time_sec") is not None:
+                    d_s += f" · avg block {mn_o['avg_block_time_sec']:.0f}s"
+                m_parts.append(d_s)
+            if m_parts:
+                s8_lines.append("- Mining & difficulty (mempool.space): " + " · ".join(m_parts))
+        if tc_o.get("mempool_height") is not None or tc_o.get("blockstream_height") is not None:
+            if tc_o.get("split_alert") is True:
+                tip_lbl = f"DIVERGENCE ALERT (height_diff={tc_o.get('height_diff')}, match={tc_o.get('hashes_match')})"
+            elif tc_o.get("split_alert") is False:
+                tip_lbl = "MATCH" if tc_o.get("hashes_match") else f"diff={tc_o.get('height_diff')} (within 1 block propagation)"
+            else:
+                tip_lbl = "PARTIAL — single explorer responded"
+            s8_lines.append(
+                f"- Tip canary (L13, mempool.space vs blockstream.info): "
+                f"{tc_o.get('mempool_height')} vs {tc_o.get('blockstream_height')} · {tip_lbl}"
+            )
+        m_network = {
+            "ts": int(net_ex.get("ts") or now_ts),
+            "source": net_ex.get("source") or "mempool.space + blockstream.info",
+            "status": net_ex.get("status"),
+            "fees_sat_vb": fees,
+            "mempool": mp_o,
+            "mining": mn_o,
+            "tip_canary": tc_o,
+        }
+        md_sections.append(("## 8 NETWORK & PLUMBING · mempool.space + blockstream.info", s8_lines))
+    else:
+        s8_lines.append("- Bitcoin network & tip canary: UNAVAILABLE — mempool.space / blockstream.info not fetched")
+        md_sections.append(("## 8 NETWORK & PLUMBING · mempool.space + blockstream.info", s8_lines))
+
     # ------------------------------------------------------------ 24H SNAPSHOT DELTA
     l2_imb_1 = (books_ex.get("bands") or {}).get(1.0, {}).get("imb_pct")
     snap_now = {
@@ -1532,6 +1602,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "onchain": m_onchain,
         "flows": m_flows,
         "macro": m_macro,
+        "network": m_network,
         "delta_24h": m_delta,
     }
     meta = {

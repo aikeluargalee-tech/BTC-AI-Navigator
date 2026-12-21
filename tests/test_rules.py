@@ -828,6 +828,49 @@ def test_coinglass_btc_overview_parser():
     assert _sources._parse_coinglass_btc_overview(fut_html, now_s=now_s) is None
 
 
+def test_tip_canary_split_logic():
+    """Tip canary must flag splits only when both explorers answer with >=2 block diff or same-height hash mismatch."""
+    import sources as _sources
+
+    h_a = "0" * 63 + "a"
+    h_b = "0" * 63 + "b"
+
+    ok = _sources._eval_tip_canary(980000, h_a, 980000, h_a)
+    assert ok["hashes_match"] is True and ok["split_alert"] is False and ok["height_diff"] == 0
+
+    prop = _sources._eval_tip_canary(980001, h_a, 980000, h_b)
+    assert prop["height_diff"] == 1 and prop["split_alert"] is False
+
+    fork_same = _sources._eval_tip_canary(980000, h_a, 980000, h_b)
+    assert fork_same["hashes_match"] is False and fork_same["split_alert"] is True
+
+    fork_gap = _sources._eval_tip_canary(980002, h_a, 980000, h_b)
+    assert fork_gap["height_diff"] == 2 and fork_gap["split_alert"] is True
+
+    partial = _sources._eval_tip_canary(980000, h_a, None, None)
+    assert partial["split_alert"] is None and partial["hashes_match"] is None
+
+
+def test_options_pc_and_max_pain():
+    """Deribit Put/Call OI ratio and near-expiry Max Pain must compute deterministically with zero extra API calls."""
+    import sources as _sources
+
+    sample = [
+        {"instrument_name": "BTC-25DEC26-40000-P", "open_interest": 100.0},
+        {"instrument_name": "BTC-25DEC26-45000-P", "open_interest": 50.0},
+        {"instrument_name": "BTC-25DEC26-45000-C", "open_interest": 50.0},
+        {"instrument_name": "BTC-25DEC26-50000-C", "open_interest": 100.0},
+        {"instrument_name": "BTC-1JAN27-60000-C", "open_interest": 50.0},
+    ]
+    res = _sources._compute_options_pc_and_max_pain(sample, "25DEC26")
+    assert res["total_put_oi_contracts"] == 150.0
+    assert res["total_call_oi_contracts"] == 200.0
+    assert abs(res["put_call_oi_ratio"] - 0.75) < 1e-9
+    # Symmetric book centered at 45000 minimizes total payout (0 at 45000 vs >0 at 40000/50000)
+    assert res["max_pain_usd"] == 45000.0
+    assert res["max_pain_expiry"] == "25DEC26"
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

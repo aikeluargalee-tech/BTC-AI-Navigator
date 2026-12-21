@@ -441,6 +441,58 @@ def okx_derivs(con):
     return CollectResult("okx-derivs", bool(extra), stamp or now_s, len(extra), note="; ".join(notes), extra=extra)
 
 
+def _compute_options_pc_and_max_pain(all_opt, near_expiry):
+    """Compute all-expiry Put/Call OI ratio and near-expiry Max Pain strike from Deribit book summary."""
+    put_oi = 0.0
+    call_oi = 0.0
+    near_strikes = {}
+    for r in all_opt or []:
+        parts = str(r.get("instrument_name", "")).split("-")
+        if len(parts) < 4:
+            continue
+        opt_type = parts[3].upper()
+        oi_c = float(r.get("open_interest") or 0.0)
+        if oi_c <= 0:
+            continue
+        if opt_type == "P":
+            put_oi += oi_c
+        elif opt_type == "C":
+            call_oi += oi_c
+        if near_expiry and parts[1] == near_expiry:
+            try:
+                strike = float(parts[2])
+            except ValueError:
+                continue
+            c_tot, p_tot = near_strikes.get(strike, (0.0, 0.0))
+            if opt_type == "C":
+                near_strikes[strike] = (c_tot + oi_c, p_tot)
+            elif opt_type == "P":
+                near_strikes[strike] = (c_tot, p_tot + oi_c)
+
+    pc_ratio = (put_oi / call_oi) if call_oi > 0 else None
+    max_pain = None
+    if near_strikes:
+        strikes = sorted(near_strikes.keys())
+        best_payout = None
+        for settle in strikes:
+            payout = 0.0
+            for k, (c_oi, p_oi) in near_strikes.items():
+                if settle > k and c_oi > 0:
+                    payout += (settle - k) * c_oi
+                elif settle < k and p_oi > 0:
+                    payout += (k - settle) * p_oi
+            if best_payout is None or payout < best_payout:
+                best_payout = payout
+                max_pain = settle
+    return {
+        "put_call_oi_ratio": pc_ratio,
+        "total_put_oi_contracts": put_oi if (put_oi + call_oi) > 0 else None,
+        "total_call_oi_contracts": call_oi if (put_oi + call_oi) > 0 else None,
+        "max_pain_usd": max_pain,
+        "max_pain_expiry": near_expiry if max_pain is not None else None,
+    }
+
+
 def deribit_derivs(con):
     """Deribit perpetual funding/OI + options ATM IV, wing spread, total OI, and DVOL (with 240D percentile)."""
     from store import put_funding_many, put_oi_many
@@ -549,6 +601,8 @@ def deribit_derivs(con):
             extra["expiry"] = near
             if near_dte is not None:
                 extra["dte"] = near_dte
+            pc_mp = _compute_options_pc_and_max_pain(all_opt, near)
+            extra.update(pc_mp)
 
             # Top 3 upcoming expiries within 14.5 days by OI, displayed in chronological DTE order
             all_expiries = sorted(oi_by_exp.keys(), key=_exp_key)
@@ -1355,3 +1409,145 @@ def kote_onchain(con):
 
     found = sum(1 for _, _, maps in KOTE_CHARTS for _, ex_k, _, _, _, _ in maps if ex_k in extra)
     return CollectResult("kote", found > 0, stamp, found, note="; ".join(notes), extra=extra)
+
+
+# ---------------------------------------------------------------- 8. BITCOIN NETWORK & TIP CANARY (mempool.space + blockstream.info)
+
+def _get_text(url, timeout=15):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "replace").strip()
+
+
+def _eval_tip_canary(mp_height, mp_hash, bs_height, bs_hash):
+    """Compare mempool.space and blockstream.info tips; flag split only when both respond."""
+    out = {
+        "mempool_height": int(mp_height) if mp_height is not None else None,
+        "mempool_hash": str(mp_hash).strip().lower() if mp_hash else None,
+        "blockstream_height": int(bs_height) if bs_height is not None else None,
+        "blockstream_hash": str(bs_hash).strip().lower() if bs_hash else None,
+        "height_diff": None,
+        "hashes_match": None,
+        "split_alert": None,
+    }
+    if (
+        out["mempool_height"] is not None
+        and out["blockstream_height"] is not None
+        and out["mempool_hash"]
+        and out["blockstream_hash"]
+    ):
+        diff = abs(out["mempool_height"] - out["blockstream_height"])
+        same_hash = out["mempool_hash"] == out["blockstream_hash"]
+        out["height_diff"] = diff
+        out["hashes_match"] = same_hash
+        out["split_alert"] = bool(diff >= 2 or (diff == 0 and not same_hash))
+    return out
+
+
+def mempool_and_tip_canary(con):
+    """Zero-key mempool.space fees/backlog/hashrate/difficulty + blockstream.info L13 chain-split canary."""
+    now_s = int(time.time())
+    notes = []
+    fees = None
+    mempool_obj = None
+    mining = None
+    mp_h = mp_hash = bs_h = bs_hash = None
+
+    try:
+        f = _get("https://mempool.space/api/v1/fees/recommended", timeout=15)
+        if isinstance(f, dict) and f.get("fastestFee") is not None:
+            fees = {
+                "fastest": int(f["fastestFee"]),
+                "half_hour": int(f.get("halfHourFee") or f["fastestFee"]),
+                "hour": int(f.get("hourFee") or f["fastestFee"]),
+                "economy": int(f.get("economyFee") or f["fastestFee"]),
+                "minimum": int(f.get("minimumFee") or 1),
+            }
+    except Exception as e:
+        notes.append(f"fees: {type(e).__name__}")
+
+    try:
+        mp = _get("https://mempool.space/api/mempool", timeout=15)
+        if isinstance(mp, dict) and mp.get("count") is not None:
+            mempool_obj = {
+                "tx_count": int(mp["count"]),
+                "vsize_mb": round(float(mp.get("vsize") or 0.0) / 1_000_000.0, 2),
+                "total_fee_btc": round(float(mp.get("total_fee") or 0.0) / 100_000_000.0, 4),
+            }
+    except Exception as e:
+        notes.append(f"mempool: {type(e).__name__}")
+
+    mining_d = {}
+    try:
+        da = _get("https://mempool.space/api/v1/difficulty-adjustment", timeout=15)
+        if isinstance(da, dict) and da.get("progressPercent") is not None:
+            retarget_ms = da.get("estimatedRetargetDate")
+            retarget_iso = None
+            if retarget_ms:
+                retarget_iso = datetime.fromtimestamp(float(retarget_ms) / 1000.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            t_avg = da.get("timeAvg")
+            mining_d.update({
+                "difficulty_progress_pct": round(float(da["progressPercent"]), 2),
+                "difficulty_est_change_pct": round(float(da.get("difficultyChange") or 0.0), 2),
+                "difficulty_remaining_blocks": int(da.get("remainingBlocks") or 0),
+                "difficulty_retarget_eta_utc": retarget_iso,
+                "avg_block_time_sec": round(float(t_avg) / 1000.0, 1) if t_avg else None,
+            })
+    except Exception as e:
+        notes.append(f"difficulty: {type(e).__name__}")
+
+    try:
+        hr = _get("https://mempool.space/api/v1/mining/hashrate/1m", timeout=15)
+        if isinstance(hr, dict) and hr.get("currentHashrate"):
+            cur_eh = float(hr["currentHashrate"]) / 1e18
+            pts = hr.get("hashrates") or []
+            chg_30d = None
+            if len(pts) >= 2 and float(pts[0].get("avgHashrate") or 0.0) > 0:
+                h0 = float(pts[0]["avgHashrate"])
+                h1 = float(pts[-1]["avgHashrate"])
+                chg_30d = round(((h1 / h0) - 1.0) * 100.0, 2)
+            mining_d.update({
+                "hashrate_eh_s_latest": round(cur_eh, 2),
+                "hashrate_eh_s_30d_change_pct": chg_30d,
+            })
+    except Exception as e:
+        notes.append(f"hashrate: {type(e).__name__}")
+
+    if mining_d:
+        mining = mining_d
+
+    try:
+        h_s = _get_text("https://mempool.space/api/blocks/tip/height", timeout=12)
+        if h_s.isdigit():
+            mp_h = int(h_s)
+        hs = _get_text("https://mempool.space/api/blocks/tip/hash", timeout=12)
+        if len(hs) == 64:
+            mp_hash = hs
+    except Exception as e:
+        notes.append(f"tip-mempool: {type(e).__name__}")
+
+    try:
+        h_s = _get_text("https://blockstream.info/api/blocks/tip/height", timeout=12)
+        if h_s.isdigit():
+            bs_h = int(h_s)
+        hs = _get_text("https://blockstream.info/api/blocks/tip/hash", timeout=12)
+        if len(hs) == 64:
+            bs_hash = hs
+    except Exception as e:
+        notes.append(f"tip-blockstream: {type(e).__name__}")
+
+    canary = _eval_tip_canary(mp_h, mp_hash, bs_h, bs_hash)
+    any_ok = bool(fees or mempool_obj or mining or canary["mempool_height"] is not None or canary["blockstream_height"] is not None)
+    all_ok = bool(fees and mempool_obj and mining and canary["split_alert"] is not None)
+    status = "OK" if all_ok else ("PARTIAL" if any_ok else "UNAVAILABLE")
+    extra = {
+        "source": "mempool.space + blockstream.info",
+        "status": status,
+        "fees_sat_vb": fees,
+        "mempool": mempool_obj,
+        "mining": mining,
+        "tip_canary": canary,
+        "notes": notes,
+    }
+    count = sum(1 for x in (fees, mempool_obj, mining, canary["mempool_height"], canary["blockstream_height"]) if x is not None)
+    return CollectResult("network", any_ok, now_s if any_ok else 0, count, note="; ".join(notes), extra=extra)
