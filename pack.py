@@ -614,13 +614,21 @@ def build(con, extras=None, now_ts=None, pack_no=1):
 
     # Executed Spot CVD & Taker Buy Ratio from Binance Vision closed klines
     b_d1 = S.get_klines(con, "binance", "BTCUSDT", "1Dutc")
-    cvd_24h = C.spot_cvd(b_h1, 24)
-    cvd_7d = C.spot_cvd(b_h1, 168)
-    cvd_30d = C.spot_cvd(b_d1, 30)
+    b_h1_closed = [b for b in b_h1 if int(b[0]) + 3600 <= now_ts]
+    b_d1_closed = [b for b in b_d1 if int(b[0]) + 86400 <= now_ts]
+    cvd_1h = C.spot_cvd(b_h1_closed, 1)
+    cvd_4h = C.spot_cvd(b_h1_closed, 4)
+    cvd_24h = C.spot_cvd(b_h1_closed, 24)
+    cvd_7d = C.spot_cvd(b_h1_closed, 168)
+    cvd_30d = C.spot_cvd(b_d1_closed, 30)
     tbr = net_1d = None
-    if any(x is not None for x in (cvd_24h, cvd_7d, cvd_30d)):
-        s2_stamp = max(s2_stamp, (b_h1[-1][0] if b_h1 else 0))
+    if any(x is not None for x in (cvd_1h, cvd_4h, cvd_24h, cvd_7d, cvd_30d)):
+        s2_stamp = max(s2_stamp, (b_h1_closed[-1][0] if b_h1_closed else 0))
         parts = []
+        if cvd_1h is not None:
+            parts.append(f"1H {fmt_signed(cvd_1h, 0, ' BTC')}")
+        if cvd_4h is not None:
+            parts.append(f"4H {fmt_signed(cvd_4h, 0, ' BTC')}")
         if cvd_24h is not None:
             parts.append(f"24H {fmt_signed(cvd_24h, 0, ' BTC')}")
         if cvd_7d is not None:
@@ -628,10 +636,10 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         if cvd_30d is not None:
             parts.append(f"30D {fmt_signed(cvd_30d, 0, ' BTC')}")
         s2_lines.append("- Executed Spot CVD (MEASURED Binance BTCUSDT closed UTC bars): " + " · ".join(parts))
-        if b_d1 and b_d1[-1][5] > 0 and b_d1[-1][7] > 0:
-            tbr = b_d1[-1][7] / b_d1[-1][5] * 100.0
-            net_1d = 2.0 * b_d1[-1][7] - b_d1[-1][5]
-            s2_lines.append(f"- Last closed 1D Spot Taker Buy Ratio (Binance): {tbr:.2f}% (net {fmt_signed(net_1d, 0, ' BTC')} on {ymd(b_d1[-1][0])})")
+        if b_d1_closed and b_d1_closed[-1][5] > 0 and b_d1_closed[-1][7] > 0:
+            tbr = b_d1_closed[-1][7] / b_d1_closed[-1][5] * 100.0
+            net_1d = 2.0 * b_d1_closed[-1][7] - b_d1_closed[-1][5]
+            s2_lines.append(f"- Last closed 1D Spot Taker Buy Ratio (Binance): {tbr:.2f}% (net {fmt_signed(net_1d, 0, ' BTC')} on {ymd(b_d1_closed[-1][0])})")
     else:
         s2_lines.append("- Executed Spot CVD: UNAVAILABLE — Binance Vision taker-buy volume series missing")
 
@@ -689,7 +697,13 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "coinbase_premium_24h_samples": cb_24h_n if prices and cb_prem_bps is not None else 0,
         "coinbase_premium_7d_samples": cb_7d_n if prices and cb_prem_bps is not None else 0,
         "coinbase_premium_rolling_method": cb_roll_method,
-        "spot_cvd_btc": {"24h": _num(cvd_24h, 2), "7d": _num(cvd_7d, 2), "30d": _num(cvd_30d, 2)},
+        "spot_cvd_btc": {
+            "1h": _num(cvd_1h, 2),
+            "4h": _num(cvd_4h, 2),
+            "24h": _num(cvd_24h, 2),
+            "7d": _num(cvd_7d, 2),
+            "30d": _num(cvd_30d, 2),
+        },
         "spot_cvd_venue": "binance",
         "last_1d_taker_buy_ratio_pct": _num(tbr, 2),
         "last_1d_net_taker_btc": _num(net_1d, 2),
@@ -783,16 +797,27 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     if b_parts:
         s3_lines.append("- Perp basis: " + " · ".join(b_parts))
 
-    # Perp CVD (OKX 1D strictly closed 24h bars, BTC)
+    # Perp CVD (OKX strictly closed 1H and 1D bars, BTC)
+    pt_1h_rows = [r for r in S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "1H") if r[0] + 3600 <= now_ts]
     pt_rows = [r for r in S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "1D") if r[0] + 86400 <= now_ts]
-    p7 = p30 = None
-    if len(pt_rows) >= 7:
-        p7 = sum(b - s for _, s, b in pt_rows[-7:])
-        p_parts = [f"7D {fmt_signed(p7, 0, ' BTC')}"]
-        if len(pt_rows) >= 30:
-            p30 = sum(b - s for _, s, b in pt_rows[-30:])
-            p_parts.append(f"30D {fmt_signed(p30, 0, ' BTC')}")
-        s3_lines.append("- Perp CVD (MEASURED OKX BTC-USDT-SWAP closed 1D bars): " + " · ".join(p_parts))
+    p1h = sum(b - s for _, s, b in pt_1h_rows[-1:]) if len(pt_1h_rows) >= 1 else None
+    p4h = sum(b - s for _, s, b in pt_1h_rows[-4:]) if len(pt_1h_rows) >= 4 else None
+    p24h = sum(b - s for _, s, b in pt_1h_rows[-24:]) if len(pt_1h_rows) >= 24 else None
+    p7 = sum(b - s for _, s, b in pt_rows[-7:]) if len(pt_rows) >= 7 else None
+    p30 = sum(b - s for _, s, b in pt_rows[-30:]) if len(pt_rows) >= 30 else None
+    p_parts = []
+    if p1h is not None:
+        p_parts.append(f"1H {fmt_signed(p1h, 0, ' BTC')}")
+    if p4h is not None:
+        p_parts.append(f"4H {fmt_signed(p4h, 0, ' BTC')}")
+    if p24h is not None:
+        p_parts.append(f"24H {fmt_signed(p24h, 0, ' BTC')}")
+    if p7 is not None:
+        p_parts.append(f"7D {fmt_signed(p7, 0, ' BTC')}")
+    if p30 is not None:
+        p_parts.append(f"30D {fmt_signed(p30, 0, ' BTC')}")
+    if p_parts:
+        s3_lines.append("- Perp CVD (MEASURED OKX BTC-USDT-SWAP closed 1H/1D bars): " + " · ".join(p_parts))
 
     # Top-trader L/S ratio
     if okx_ex.get("top_ls_ratio") is not None:
@@ -902,7 +927,13 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "deribit": _num(der_ex.get("perp_basis_pct"), 4),
         },
         "okx_perp_price": _num(okx_ex.get("perp_px"), 2),
-        "perp_cvd_btc": {"7d": _num(p7, 2), "30d": _num(p30, 2)},
+        "perp_cvd_btc": {
+            "1h": _num(p1h, 2),
+            "4h": _num(p4h, 2),
+            "24h": _num(p24h, 2),
+            "7d": _num(p7, 2),
+            "30d": _num(p30, 2),
+        },
         "okx_top_trader": (
             {"ls_ratio": _num(okx_ex.get("top_ls_ratio"), 3), "long_pct": _num(okx_ex.get("top_long_pct"), 2)}
             if okx_ex.get("top_ls_ratio") is not None

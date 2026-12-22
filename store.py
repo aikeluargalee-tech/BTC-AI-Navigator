@@ -229,6 +229,7 @@ def prune_old(con, now_ts):
     con.execute("DELETE FROM klines WHERE interval='1H' AND ts < ?", (now_ts - 120 * 86400,))
     con.execute("DELETE FROM klines WHERE interval='4H' AND ts < ?", (now_ts - 400 * 86400,))
     con.execute("DELETE FROM klines WHERE interval='1Dutc' AND ts < ?", (now_ts - 2000 * 86400,))
+    con.execute("DELETE FROM perp_taker WHERE interval='1H' AND ts < ?", (now_ts - 60 * 86400,))
     con.execute("DELETE FROM funding WHERE ts < ?", (now_ts - 200 * 86400,))
     con.execute("DELETE FROM open_interest WHERE ts < ?", (now_ts - 180 * 86400,))
     con.execute("DELETE FROM snapshots WHERE ts < ?", (now_ts - 60 * 86400,))

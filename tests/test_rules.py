@@ -242,6 +242,9 @@ def test_standard_data_feed_exports():
     if vp30:
         assert vp30.get("method"), "Missing volume_profile.method disclosure"
     assert metrics["spot_flow"].get("spot_cvd_venue") == "binance", "Missing spot_cvd_venue disclosure"
+    for cvd_tf in ("1h", "4h", "24h", "7d", "30d"):
+        assert cvd_tf in (metrics["spot_flow"].get("spot_cvd_btc") or {}), f"Missing spot_cvd_btc.{cvd_tf}"
+        assert cvd_tf in (metrics["derivs"].get("perp_cvd_btc") or {}), f"Missing perp_cvd_btc.{cvd_tf}"
     opt = metrics["derivs"].get("options") or {}
     if opt.get("dvol") is not None and (metrics["structure"].get("d1") or {}).get("rv30_pct") is not None:
         assert "iv_rv_spread_vol_pts" in opt and opt.get("iv_rv_spread_units") == "vol_pts", f"Missing iv_rv_spread disclosure: {opt}"
@@ -895,6 +898,61 @@ def test_fred_liquidity_and_credit_unit_math():
         assert lc["net_liquidity_usd_b"] == 6000.0, f"Unexpected net liquidity: {lc}"
         assert lc["hy_oas_pct"] == 3.12
         assert lc["ecb_dfr_pct"] == 2.50
+
+
+def test_multitimeframe_spot_and_perp_cvd_closed_1h():
+    """Multi-TF Spot CVD and OKX Perp CVD must drop forming 1H bars and export null (never 0) when missing."""
+    import pack as _pack
+    import sources as _sources
+    import store as _store
+
+    now_s = 1797947200  # 2026-12-22 13:46:40 UTC -> 13:00 bar (1797944400) is forming; 12:00 bar (1797940800) is closed
+    forming_ts = 1797944400
+    last_closed_ts = 1797940800
+    raw_1h = [
+        [str(forming_ts * 1000), "100", "999999"],
+        [str(last_closed_ts * 1000), "2000", "2150"],
+        [str((last_closed_ts - 3600) * 1000), "1000", "900"],
+    ]
+    closed_1h = _sources._filter_closed_okx_perp_taker_1h(raw_1h, now_s)
+    assert [r[0] for r in closed_1h] == [last_closed_ts - 3600, last_closed_ts], f"Bad 1H closed filter: {closed_1h}"
+
+    with tempfile.TemporaryDirectory() as td:
+        # 1. Empty DB: all 5 keys must exist and be strictly None (never 0)
+        empty_con = _store.connect(str(pathlib.Path(td) / "empty.db"))
+        _, empty_meta = _pack.build(empty_con, {}, now_ts=now_s, pack_no=1)
+        empty_con.close()
+        for tf in ("1h", "4h", "24h", "7d", "30d"):
+            assert empty_meta["metrics"]["spot_flow"]["spot_cvd_btc"][tf] is None
+            assert empty_meta["metrics"]["derivs"]["perp_cvd_btc"][tf] is None
+
+        # 2. 24 closed 1H bars + 1 huge forming 1H bar for both Binance spot and OKX perp taker
+        con = _store.connect(str(pathlib.Path(td) / "mtf.db"))
+        spot_rows = []
+        perp_rows = []
+        for i in range(24):
+            ts = last_closed_ts - (23 - i) * 3600
+            # Closed bar delta: spot = 2*55 - 100 = +10 (last closed = +50 -> 2*75 - 100)
+            tbv = 75.0 if i == 23 else 55.0
+            spot_rows.append((ts, 45000.0, 45100.0, 44900.0, 45000.0, 100.0, 4500000.0, tbv))
+            # Closed bar delta: perp = buy - sell = -20 (last closed = +150)
+            buy = 1150.0 if i == 23 else 980.0
+            perp_rows.append((ts, 1000.0, buy))
+        # Append huge forming bars that MUST be ignored
+        spot_rows.append((forming_ts, 45000.0, 45500.0, 44900.0, 45400.0, 10000.0, 450000000.0, 9900.0))
+        perp_rows.append((forming_ts, 10.0, 500000.0))
+
+        _store.put_klines(con, "binance", "BTCUSDT", "1H", spot_rows)
+        _store.put_perp_taker(con, "okx", "BTC-USDT-SWAP", "1H", perp_rows)
+        md_txt, meta = _pack.build(con, {}, now_ts=now_s, pack_no=1)
+        con.close()
+
+        sc = meta["metrics"]["spot_flow"]["spot_cvd_btc"]
+        pc = meta["metrics"]["derivs"]["perp_cvd_btc"]
+        assert sc == {"1h": 50.0, "4h": 80.0, "24h": 280.0, "7d": None, "30d": None}, f"Bad spot_cvd_btc: {sc}"
+        assert pc == {"1h": 150.0, "4h": 90.0, "24h": -310.0, "7d": None, "30d": None}, f"Bad perp_cvd_btc: {pc}"
+        assert "1H +50 BTC · 4H +80 BTC · 24H +280 BTC" in md_txt
+        assert "1H +150 BTC · 4H +90 BTC · 24H -310 BTC" in md_txt
 
 
 if __name__ == "__main__":

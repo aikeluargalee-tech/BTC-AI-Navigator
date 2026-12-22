@@ -313,15 +313,20 @@ def order_books(con):
 
 # ---------------------------------------------------------------- 3. DERIVATIVES (OKX + Deribit + CMC)
 
-def _filter_closed_okx_perp_taker(raw_rows, now_s):
-    """Filter OKX 1D perp taker rows to strictly closed 24h bars (OKX 1D bars start at 16:00 UTC / 00:00 UTC+8)."""
+def _filter_closed_okx_perp_taker(raw_rows, now_s, bar_sec=86400):
+    """Filter OKX perp taker rows to strictly closed bars (ts + bar_sec <= now_s), oldest -> newest."""
     out = []
     for r in reversed(raw_rows or []):
         ts_s = _ms(r[0])
-        if ts_s + 86400 > now_s:
+        if ts_s + bar_sec > now_s:
             continue
         out.append((ts_s, float(r[1]), float(r[2])))
     return out
+
+
+def _filter_closed_okx_perp_taker_1h(raw_rows, now_s):
+    """Filter OKX 1H perp taker rows to strictly closed 1h bars (ts + 3600 <= now_s), oldest -> newest."""
+    return _filter_closed_okx_perp_taker(raw_rows, now_s, bar_sec=3600)
 
 
 def _filter_closed_okx_4h_oi(raw_rows, now_s):
@@ -427,6 +432,21 @@ def okx_derivs(con):
             put_perp_taker(con, "okx", "BTC-USDT-SWAP", "1D", tv_rows)
     except Exception as e:
         notes.append(f"perp-taker: {type(e).__name__}")
+
+    # Perp taker volume (1H, unit=0 -> BTC) -> Perp CVD 1H / 4H / 24H
+    try:
+        tv1h = _get("https://www.okx.com/api/v5/rubik/stat/taker-volume-contract?instId=BTC-USDT-SWAP&period=1H&unit=0&limit=48")["data"]
+        # [ts_ms, sell_btc, buy_btc], newest first; drop any bar whose 1h window has not closed yet
+        tv1h_rows = _filter_closed_okx_perp_taker_1h(tv1h, now_s)
+        con.execute(
+            "DELETE FROM perp_taker WHERE venue='okx' AND symbol='BTC-USDT-SWAP' AND interval='1H' AND ts + 3600 > ?",
+            (now_s,),
+        )
+        con.commit()
+        if tv1h_rows:
+            put_perp_taker(con, "okx", "BTC-USDT-SWAP", "1H", tv1h_rows)
+    except Exception as e:
+        notes.append(f"perp-taker-1h: {type(e).__name__}")
 
     # Top-trader long/short account ratio (4H)
     try:
