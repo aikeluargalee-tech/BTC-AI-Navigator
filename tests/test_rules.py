@@ -1121,6 +1121,121 @@ def test_volume_profile_24h_migration_and_confluence():
     assert isinstance(st.get("volume_profile_confluence"), list)
 
 
+def test_d1_to_d5_trust_metadata_and_realised_inputs():
+    """D1-D5: status_reasons, separated timestamps, source_registry USD/USDT, exact realised_price inputs."""
+    import pack as _pack
+    import store as _store
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "d15.db"))
+        t_dec23 = 1797984000
+        t_dec24 = 1798070400
+        _store.put_onchain(con, "PriceUSD", [(t_dec23, 46996.35), (t_dec24, 49214.60)])
+        _store.put_onchain(con, "CapMVRVCur", [(t_dec23, 0.9505)])
+        _, meta = _pack.build(con, {}, now_ts=t_dec24 + 3600, pack_no=1)
+        con.close()
+        m = meta["metrics"]
+
+        # D1: non-empty status_reasons explains DEGRADED / calendar state
+        assert m["hub_status"] == "DEGRADED"
+        assert isinstance(m.get("status_reasons"), list) and len(m["status_reasons"]) >= 1
+        # D2: explicit separated timestamps
+        for k in ("built_ts", "analysis_cutoff_ts", "oldest_obs_ts", "newest_obs_ts", "bar_timing_note"):
+            assert k in m, f"Missing {k}"
+        # D3: source_registry distinguishes USD vs USDT
+        reg = m.get("source_registry") or []
+        assert any(r["quote_currency"] == "USDT" for r in reg)
+        assert any(r["quote_currency"] == "USD" for r in reg)
+        # D5: exact aligned inputs exported for realised_price
+        oc = m["onchain"]
+        assert oc["realised_price_input_price_usd"] == 46996.35
+        assert oc["realised_price_input_mvrv"] == 0.9505
+        assert oc["realised_price_ts"] == t_dec23
+        assert abs((oc["realised_price_input_price_usd"] / oc["realised_price_derived_usd"]) - oc["price_to_realised_ratio"]) < 1e-3
+        assert m["derived_provenance"]["realised_price"]["basis_ts"] == t_dec23
+
+
+def test_intraday_1m_agg_and_forming_exclusion():
+    """F2/F3: 1m->3m/5m/15m rejects partial buckets, forming 1m bars, and conflicting duplicate minutes."""
+    import intraday as _iday
+
+    base = 1798178400  # exact 15m boundary
+    # 15 complete 1m bars + 1 extra bar starting next partial 3m bucket + 1 forming bar
+    bars = [(base + i * 60, 50000.0, 50010.0, 49990.0, 50005.0, 10.0, 500000.0, 6.0, 100) for i in range(15)]
+    bars.append((base + 15 * 60, 50005.0, 50020.0, 50000.0, 50015.0, 20.0, 1000000.0, 12.0, 200))  # partial 3m bucket
+    forming = (base + 16 * 60, 50015.0, 50500.0, 50000.0, 50400.0, 999.0, 5e7, 990.0, 9999)
+    bars.append(forming)
+
+    now_s = base + 16 * 60 + 30  # forming bucket [15m, 18m) skipped strictly before partial count
+    b3, c3 = _iday.aggregate_1m_bars(bars, 3, end_ts=now_s)
+    assert len(b3) == 5 and c3["dropped_partial"] == 0
+    b5, c5 = _iday.aggregate_1m_bars(bars, 5, end_ts=now_s)
+    assert len(b5) == 3 and c5["dropped_partial"] == 0
+    b15, c15 = _iday.aggregate_1m_bars(bars, 15, end_ts=now_s)
+    assert len(b15) == 1 and b15[0][5] == 150.0 and b15[0][7] == 90.0 and b15[0][8] == 1500
+
+    # Missing 1 minute inside closed 15m bucket must drop the whole 15m bucket (never fabricate)
+    gappy = [b for i, b in enumerate(bars[:15]) if i != 7]
+    b15_g, c15_g = _iday.aggregate_1m_bars(gappy, 15, end_ts=now_s)
+    assert b15_g == [] and c15_g["dropped_partial"] == 1 and c15_g["missing_minutes"] == 1
+
+
+def test_ccam_and_eac_boundaries_and_60m_rule():
+    """F9/F10: CCAM 6/24/144m flags UNASSESSED on missing minute; EAC tracks exact 60m post-close without shift."""
+    import intraday as _iday
+
+    close_1h = 1798178400  # exact 1H boundary
+    # 12 baseline/tail minutes before close_1h: sharp -1.0% drop & 4x volume spike in final 6m
+    bars = []
+    for i in range(6):  # baseline [close-12m, close-6m)
+        bars.append((close_1h - (12 - i) * 60, 50000.0, 50010.0, 49990.0, 50000.0, 10.0, 500000.0, 5.0, 50))
+    for i in range(6):  # tail [close-6m, close)
+        px = 50000.0 - i * 100.0
+        bars.append((close_1h - (6 - i) * 60, px, px + 5.0, px - 105.0, px - 100.0, 40.0, 2e6, 8.0, 200))
+
+    # At close_1h + 30m: EAC must be PENDING (OBSERVATORY_ONLY)
+    ccam, flagged = _iday.evaluate_ccam(bars, [("1h", 3600, 6)], now_ts=close_1h)
+    assert ccam["1h"]["status"] == "ANOMALY_FLAGGED" and ccam["1h"]["covered_minutes"] == 6
+    post_30 = bars + [(close_1h + i * 60, 49400.0, 49410.0, 49390.0, 49400.0, 10.0, 494000.0, 5.0, 50) for i in range(30)]
+    eac_pending = _iday.evaluate_eac(post_30, flagged, now_ts=close_1h + 30 * 60, horizon_min=60)
+    assert eac_pending["status"] == "OBSERVATORY_ONLY" and eac_pending["events"][0]["state"] == "PENDING"
+    assert eac_pending["events"][0]["elapsed_minutes"] == 30
+
+    # At close_1h + 60m with all 60 bars holding lower -> RESOLVED / held
+    post_60 = bars + [(close_1h + i * 60, 49350.0, 49360.0, 49340.0, 49350.0, 10.0, 493500.0, 5.0, 50) for i in range(60)]
+    eac_res = _iday.evaluate_eac(post_60, flagged, now_ts=close_1h + 60 * 60, horizon_min=60)
+    assert eac_res["status"] == "RESOLVED" and eac_res["events"][0]["outcome"] == "held"
+
+    # Missing minute inside post-close 60m -> UNRESOLVED_GAP (never shifts start!)
+    post_gap = [b for b in post_60 if b[0] != close_1h]
+    eac_gap = _iday.evaluate_eac(post_gap, flagged, now_ts=close_1h + 60 * 60, horizon_min=60)
+    assert eac_gap["observatory_only"] is True and eac_gap["events"][0]["state"] == "UNRESOLVED_GAP"
+    assert eac_gap["events"][0]["anchor_close_ts"] == close_1h
+
+    # Missing minute inside final 6m tail -> CCAM must report UNASSESSED
+    ccam_gap, fl_gap = _iday.evaluate_ccam(bars[:-1], [("1h", 3600, 6)], now_ts=close_1h)
+    assert ccam_gap["1h"]["status"] == "UNASSESSED" and fl_gap == []
+
+
+def test_usdt_peg_and_news_rss_parser():
+    """F11: RSS parser rejects future pubDates, sets event_ts=None, and preserves zero vs None."""
+    import sources as _sources
+
+    now_s = 1798180000
+    xml = (
+        b"<rss><channel>"
+        b"<item><title>Valid Headline</title><link>https://example.com/a</link>"
+        b"<pubDate>Fri, 25 Dec 2026 06:00:00 +0000</pubDate></item>"
+        b"<item><title>Future Headline</title><link>https://example.com/b</link>"
+        b"<pubDate>Fri, 25 Dec 2026 12:00:00 +0000</pubDate></item>"
+        b"</channel></rss>"
+    )
+    items = _sources._parse_rss_headlines(xml, "CoinDesk", now_s, max_items=5)
+    assert len(items) == 2
+    assert items[0]["title"] == "Valid Headline" and items[0]["event_ts"] is None and items[0]["published_ts"] is not None
+    assert items[1]["title"] == "Future Headline" and items[1]["published_ts"] is None
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

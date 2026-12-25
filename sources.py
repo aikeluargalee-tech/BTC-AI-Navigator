@@ -11,8 +11,10 @@ import re
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 UA = {"User-Agent": "Mozilla/5.0 (BTC-AI-Navigator/1.0)"}
 TIMEOUT = 25
@@ -300,6 +302,17 @@ def order_books(con):
             per_venue["kraken"] = m
     except Exception as e:
         notes.append(f"kraken: {type(e).__name__}")
+
+    # Binance Vision L2 Depth (5000 levels for full +-2% coverage)
+    try:
+        d = _get("https://data-api.binance.vision/api/v3/depth?symbol=BTCUSDT&limit=5000")
+        bids = [(float(x[0]), float(x[1])) for x in d.get("bids", [])]
+        asks = [(float(x[0]), float(x[1])) for x in d.get("asks", [])]
+        m = _book_metrics(bids, asks)
+        if m:
+            per_venue["binance"] = m
+    except Exception as e:
+        notes.append(f"binance: {type(e).__name__}")
 
     if not per_venue:
         return CollectResult("order-books", False, note="; ".join(notes))
@@ -612,6 +625,80 @@ def okx_derivs(con):
             put_perp_taker(con, "okx", "BTC-USDT-SWAP", "1H", tv1h_rows)
     except Exception as e:
         notes.append(f"perp-taker-1h: {type(e).__name__}")
+
+    # Perp taker volume (5m & 15m, unit=0 -> BTC) -> F3/F4 short-TF Perp CVD
+    for p_label, p_sec, p_lim in (("5m", 300, 24), ("15m", 900, 16)):
+        try:
+            tv_s = _get(
+                f"https://www.okx.com/api/v5/rubik/stat/taker-volume-contract?instId=BTC-USDT-SWAP&period={p_label}&unit=0&limit={p_lim}"
+            )["data"]
+            tv_s_rows = _filter_closed_okx_perp_taker(tv_s, now_s, bar_sec=p_sec)
+            con.execute(
+                "DELETE FROM perp_taker WHERE venue='okx' AND symbol='BTC-USDT-SWAP' AND interval=? AND ts + ? > ?",
+                (p_label, p_sec, now_s),
+            )
+            con.commit()
+            if tv_s_rows:
+                put_perp_taker(con, "okx", "BTC-USDT-SWAP", p_label, tv_s_rows)
+        except Exception as e:
+            notes.append(f"perp-taker-{p_label}: {type(e).__name__}")
+
+    # 5m OI history (strictly closed 5m marks -> exact 15m OI delta in F4)
+    try:
+        oi5 = _get("https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=5m&limit=12")["data"]
+        oi5_rows = []
+        slots = {}
+        conflicts = set()
+        for r in oi5 or []:
+            if not isinstance(r, (list, tuple)) or len(r) < 4:
+                continue
+            try:
+                ms = int(r[0])
+                b_v = float(r[2])
+                u_v = float(r[3])
+            except (TypeError, ValueError):
+                continue
+            if ms < 0 or ms % 1000 != 0:
+                continue
+            ts_s = ms // 1000
+            if ts_s % 300 != 0 or ts_s + 300 > now_s:
+                continue
+            if ts_s in conflicts:
+                continue
+            if ts_s in slots:
+                if slots[ts_s] != (b_v, u_v):
+                    conflicts.add(ts_s)
+                    slots.pop(ts_s, None)
+                continue
+            slots[ts_s] = (b_v, u_v)
+        oi5_rows = [(t, slots[t][0], slots[t][1]) for t in sorted(slots.keys())]
+        con.execute("DELETE FROM open_interest WHERE venue='okx' AND symbol='BTC-USDT-SWAP-5M' AND ts + 300 > ?", (now_s,))
+        con.commit()
+        if oi5_rows:
+            put_oi_many(con, "okx", "BTC-USDT-SWAP-5M", oi5_rows)
+    except Exception as e:
+        notes.append(f"oi-5m: {type(e).__name__}")
+
+    # OKX 1m swap candles (closed flag c[8]=='1' only, limit=300)
+    try:
+        from store import put_minute_bars
+        m1_d = _get("https://www.okx.com/api/v5/market/candles?instId=BTC-USDT-SWAP&bar=1m&limit=300")
+        if m1_d.get("code") == "0":
+            m1_rows = []
+            for c in m1_d.get("data") or []:
+                if len(c) >= 9 and str(c[8]) != "1":
+                    continue
+                ts_s = _ms(c[0])
+                if ts_s % 60 != 0 or ts_s + 60 > now_s:
+                    continue
+                vol_btc = float(c[6]) if len(c) > 6 else 0.0
+                qv_usd = float(c[7]) if len(c) > 7 else 0.0
+                m1_rows.append((ts_s, float(c[1]), float(c[2]), float(c[3]), float(c[4]), vol_btc, qv_usd, 0.0, 0))
+            m1_rows.sort()
+            if m1_rows:
+                put_minute_bars(con, "okx", "BTC-USDT-SWAP", m1_rows)
+    except Exception as e:
+        notes.append(f"okx-1m: {type(e).__name__}")
 
     # Top-trader long/short account ratio (4H)
     try:
@@ -1741,3 +1828,165 @@ def mempool_and_tip_canary(con):
     }
     count = sum(1 for x in (fees, mempool_obj, mining, canary["mempool_height"], canary["blockstream_height"]) if x is not None)
     return CollectResult("network", any_ok, now_s if any_ok else 0, count, note="; ".join(notes), extra=extra)
+
+
+# ---------------------------------------------------------------- 9. INTRADAY 1M + ROLLING 24H + USDT PEG + NEWS (F1/F2/F11)
+
+def binance_intraday_1m(con, limit=360):
+    """Collect closed Binance Vision 1m BTCUSDT spot bars (w/ taker buy + trade count) and rolling 24hr ticker."""
+    from store import put_minute_bars
+    now_s = int(time.time())
+    now_ms = now_s * 1000
+    extra = {}
+    notes = []
+    stamp = 0
+    rows_n = 0
+
+    try:
+        d = _get(f"https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&limit={int(limit)}")
+        rows = []
+        for k in d:
+            open_ms = int(k[0])
+            close_ms = int(k[6])
+            if close_ms > now_ms:
+                continue  # strictly drop forming 1m candle
+            ts_s = open_ms // 1000
+            if ts_s % 60 != 0:
+                continue
+            rows.append((
+                ts_s,
+                float(k[1]), float(k[2]), float(k[3]), float(k[4]),
+                float(k[5]), float(k[7]), float(k[9]), int(k[8]),
+            ))
+        rows.sort()
+        if rows:
+            put_minute_bars(con, "binance", "BTCUSDT", rows)
+            rows_n = len(rows)
+            stamp = rows[-1][0]
+            extra["bars_1m_fetched"] = rows_n
+            extra["last_1m_ts"] = stamp
+    except Exception as e:
+        notes.append(f"1m: {type(e).__name__}")
+
+    try:
+        t24 = _get("https://data-api.binance.vision/api/v3/ticker/24hr?symbol=BTCUSDT")
+        if t24 and t24.get("highPrice") is not None:
+            extra["ticker_24hr"] = {
+                "open_ts": _ms(t24.get("openTime")) if t24.get("openTime") else None,
+                "close_ts": _ms(t24.get("closeTime")) if t24.get("closeTime") else now_s,
+                "high": float(t24["highPrice"]),
+                "low": float(t24["lowPrice"]),
+                "last": float(t24["lastPrice"]),
+                "price_change_pct": float(t24["priceChangePercent"]),
+                "volume_btc": float(t24["volume"]),
+                "quote_volume_usdt": float(t24["quoteVolume"]),
+                "trade_count": int(t24["count"]) if t24.get("count") is not None else None,
+            }
+            stamp = max(stamp, now_s)
+    except Exception as e:
+        notes.append(f"24hr: {type(e).__name__}")
+
+    return CollectResult("binance-1m", bool(extra), stamp, rows_n, note="; ".join(notes), extra=extra)
+
+
+def _parse_rss_headlines(xml_bytes, source_name, retrieved_ts, max_items=6):
+    """Parse RSS XML items cleanly into source-linked, timestamped headline dicts."""
+    if not xml_bytes:
+        return []
+    try:
+        root = ET.fromstring(xml_bytes)
+    except Exception:
+        return []
+    items = []
+    for node in root.findall(".//item")[:max_items]:
+        title = (node.findtext("title") or "").strip()
+        link = (node.findtext("link") or "").strip()
+        pub_raw = (node.findtext("pubDate") or "").strip()
+        if not title:
+            continue
+        pub_ts = None
+        pub_utc = None
+        if pub_raw:
+            try:
+                dt = parsedate_to_datetime(pub_raw)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                dt_utc = dt.astimezone(timezone.utc)
+                pub_ts = int(dt_utc.timestamp())
+                if pub_ts > int(retrieved_ts) + 300:
+                    pub_ts = None
+                else:
+                    pub_utc = dt_utc.strftime("%Y-%m-%d %H:%M UTC")
+            except Exception:
+                pub_ts = None
+        items.append({
+            "source": source_name,
+            "title": title,
+            "url": link,
+            "event_ts": None,  # RSS exposes publication time only, not underlying event time
+            "published_ts": pub_ts,
+            "published_utc": pub_utc,
+            "retrieved_ts": int(retrieved_ts),
+        })
+    return items
+
+
+def usdt_peg_and_news(con):
+    """Collect USDT/USD stability quotes (Coinbase + Kraken) and timestamped RSS headlines."""
+    now_s = int(time.time())
+    notes = []
+    usdt_quotes = {}
+
+    try:
+        cb = _get("https://api.exchange.coinbase.com/products/USDT-USD/ticker", timeout=12)
+        if cb.get("price") is not None:
+            px = float(cb["price"])
+            if 0.5 <= px <= 1.5:
+                usdt_quotes["coinbase"] = {
+                    "price": round(px, 6),
+                    "deviation_bps": round((px - 1.0) * 10000.0, 2),
+                    "ts": now_s,
+                }
+    except Exception as e:
+        notes.append(f"cb-usdt: {type(e).__name__}")
+
+    try:
+        kr = _get("https://api.kraken.com/0/public/Ticker?pair=USDTUSD", timeout=12)
+        res = next(iter((kr.get("result") or {}).values()))
+        px = float(res["c"][0])
+        if 0.5 <= px <= 1.5:
+            usdt_quotes["kraken"] = {
+                "price": round(px, 6),
+                "deviation_bps": round((px - 1.0) * 10000.0, 2),
+                "ts": now_s,
+            }
+    except Exception as e:
+        notes.append(f"kr-usdt: {type(e).__name__}")
+
+    peg_warn = any(abs(v["price"] - 1.0) > 0.0025 for v in usdt_quotes.values()) if usdt_quotes else None
+
+    headlines = []
+    for src_name, rss_url in (
+        ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
+        ("Cointelegraph", "https://cointelegraph.com/rss"),
+    ):
+        try:
+            req = urllib.request.Request(rss_url, headers=UA)
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                xml_b = resp.read()
+            headlines.extend(_parse_rss_headlines(xml_b, src_name, now_s, max_items=6))
+        except Exception as e:
+            notes.append(f"rss-{src_name.lower()}: {type(e).__name__}")
+
+    headlines.sort(key=lambda x: x.get("published_ts") or 0, reverse=True)
+    extra = {
+        "usdt_peg": {
+            "status": "DEPEG_WARNING" if peg_warn else ("OK" if usdt_quotes else "UNAVAILABLE"),
+            "threshold_bps": 25.0,
+            "venues": usdt_quotes,
+        },
+        "news_headlines": headlines[:10],
+        "news_note": "public RSS headlines (CoinDesk + Cointelegraph); inactive local shock_flag alone does not prove zero news",
+    }
+    ok = bool(usdt_quotes or headlines)
+    return CollectResult("market-conditions", ok, now_s if ok else 0, len(usdt_quotes) + len(headlines), note="; ".join(notes), extra=extra)

@@ -54,6 +54,12 @@ CREATE TABLE IF NOT EXISTS meta_kv (
 CREATE TABLE IF NOT EXISTS snapshots (
   ts INTEGER PRIMARY KEY, data TEXT
 );
+CREATE TABLE IF NOT EXISTS minute_bars (
+  venue TEXT, symbol TEXT, ts INTEGER,
+  o REAL, h REAL, l REAL, c REAL, v REAL,
+  qv REAL DEFAULT 0.0, tbv REAL DEFAULT 0.0, trades INTEGER DEFAULT 0,
+  PRIMARY KEY (venue, symbol, ts)
+);
 """
 
 
@@ -221,8 +227,35 @@ def get_snapshots(con, since_ts=0):
     return out
 
 
+def put_minute_bars(con, venue, symbol, rows):
+    """rows: [(ts, o, h, l, c, v, qv, tbv, trades)]"""
+    con.executemany(
+        "INSERT OR REPLACE INTO minute_bars VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [(venue, symbol, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8] if len(r) > 8 else 0) for r in rows],
+    )
+    con.commit()
+    return len(rows)
+
+
+def get_minute_bars(con, venue, symbol, limit=None):
+    """Returns [(ts, o, h, l, c, v, qv, tbv, trades)] ascending by ts."""
+    if limit:
+        rows = con.execute(
+            "SELECT ts,o,h,l,c,v,qv,tbv,trades FROM minute_bars "
+            "WHERE venue=? AND symbol=? ORDER BY ts DESC LIMIT ?",
+            (venue, symbol, int(limit)),
+        ).fetchall()
+        rows.reverse()
+        return rows
+    return con.execute(
+        "SELECT ts,o,h,l,c,v,qv,tbv,trades FROM minute_bars "
+        "WHERE venue=? AND symbol=? ORDER BY ts ASC",
+        (venue, symbol),
+    ).fetchall()
+
+
 def prune_old(con, now_ts):
-    """Keep navigator.db compact (<1 MB) across years of hourly runs and clean non-8h OKX / out-of-bounds Kote rows."""
+    """Keep navigator.db compact (<1.5 MB) across years of hourly runs and clean non-8h OKX / out-of-bounds Kote rows."""
     now_ts = int(now_ts)
     con.execute("DELETE FROM funding WHERE venue='okx' AND (ts % 28800) != 0")
     con.execute("DELETE FROM macro WHERE series_id='KoteBtcGoldZ52' AND (value < -15.0 OR value > 15.0)")
@@ -230,6 +263,9 @@ def prune_old(con, now_ts):
     con.execute("DELETE FROM klines WHERE interval='4H' AND ts < ?", (now_ts - 400 * 86400,))
     con.execute("DELETE FROM klines WHERE interval='1Dutc' AND ts < ?", (now_ts - 2000 * 86400,))
     con.execute("DELETE FROM perp_taker WHERE interval='1H' AND ts < ?", (now_ts - 60 * 86400,))
+    con.execute("DELETE FROM perp_taker WHERE interval IN ('5m','15m') AND ts < ?", (now_ts - 14 * 86400,))
+    con.execute("DELETE FROM open_interest WHERE symbol='BTC-USDT-SWAP-5M' AND ts < ?", (now_ts - 14 * 86400,))
+    con.execute("DELETE FROM minute_bars WHERE ts < ?", (now_ts - 48 * 3600,))
     con.execute("DELETE FROM funding WHERE ts < ?", (now_ts - 200 * 86400,))
     con.execute("DELETE FROM open_interest WHERE ts < ?", (now_ts - 180 * 86400,))
     con.execute("DELETE FROM snapshots WHERE ts < ?", (now_ts - 60 * 86400,))
@@ -265,5 +301,6 @@ def counts(con):
         "onchain",
         "etf_flows",
         "snapshots",
+        "minute_bars",
     )
     return {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tabs}

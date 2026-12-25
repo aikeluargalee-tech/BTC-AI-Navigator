@@ -157,7 +157,13 @@ async function load(bust){
     const parts = [];
     if (meta.built) parts.push("built " + meta.built);
     if (meta.pack_version) parts.push(meta.pack_version);
-    const stalePack = meta.built_ts && (Date.now() / 1000 - meta.built_ts) > 7200;
+    const liveAgeS = meta.built_ts ? Math.max(0, Date.now() / 1000 - meta.built_ts) : null;
+    if (liveAgeS !== null) {
+      const h = Math.floor(liveAgeS / 3600);
+      const mn = Math.floor((liveAgeS % 3600) / 60);
+      parts.push(`age ${h}h ${mn}m`);
+    }
+    const stalePack = liveAgeS !== null && liveAgeS > 7200;
     if (stalePack) parts.push("STALE (>2h)");
     $("asof").textContent = parts.join(" · ");
 

@@ -59,6 +59,8 @@ def collect_all(con):
         ("usd-calendar", sources.usd_calendar),
         ("fear-greed", sources.fear_greed),
         ("network", sources.mempool_and_tip_canary),
+        ("binance-1m", sources.binance_intraday_1m),
+        ("market-conditions", sources.usdt_peg_and_news),
     ]
 
     results = {}
@@ -72,7 +74,7 @@ def collect_all(con):
             print(f"  [{tag}] {name:16s} rows={res.rows:<4d}{note}", file=sys.stderr)
 
     extras = {}
-    for k in ("live-spot", "order-books", "okx-derivs", "deribit-derivs", "cmc", "coinglass-btc", "algoros-sopr", "kote", "yahoo-macro", "usd-calendar", "fear-greed", "network"):
+    for k in ("live-spot", "order-books", "okx-derivs", "deribit-derivs", "cmc", "coinglass-btc", "algoros-sopr", "kote", "yahoo-macro", "usd-calendar", "fear-greed", "network", "binance-1m", "market-conditions"):
         r = results.get(k)
         if r and r.ok:
             ex = dict(r.extra)
@@ -150,6 +152,17 @@ def main():
     (ROOT / "pack-quick.md").write_text(quick_combined_md, encoding="utf-8")
     (ROOT / "pack-2027.md").write_text(vault_combined_md, encoding="utf-8")
     (ROOT / "pack.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+
+    # Companion closed 1m history (48h rolling window, compact JSON so metrics.json stays lean)
+    hist_1m = {
+        "schema_version": "1.0",
+        "pack_no": int(pack_no),
+        "built_ts": now_ts,
+        "columns": ["open_ts", "o", "h", "l", "c", "v", "qv", "tbv", "trades"],
+        "binance_btcusdt_spot_1m": [list(r) for r in store.get_minute_bars(con, "binance", "BTCUSDT", limit=2880) if int(r[0]) + 60 <= now_ts],
+        "okx_btcusdt_swap_1m": [list(r) for r in store.get_minute_bars(con, "okx", "BTC-USDT-SWAP", limit=2880) if int(r[0]) + 60 <= now_ts],
+    }
+    (ROOT / "history_1m.json").write_text(json.dumps(hist_1m, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8")
 
     if not rebuild_only:
         store.set_pack_no(con, pack_no)

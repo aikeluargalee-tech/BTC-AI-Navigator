@@ -13,6 +13,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import compute as C
+import intraday as IDAY
 import sr_zones as SRZ
 import store as S
 
@@ -778,6 +779,10 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "bands": m_bands,
             "top_bid_wall": {"price": _num(tb[0], 2), "btc": _num(tb[1], 3), "venue": tb[2]} if tb else None,
             "top_ask_wall": {"price": _num(ta[0], 2), "btc": _num(ta[1], 3), "venue": ta[2]} if ta else None,
+            "order_book_dynamics": {
+                "status": "UNAVAILABLE",
+                "reason": "stateless REST snapshot only; persistence, cancellations, and replenishment require a 24/7 WebSocket recorder",
+            },
         }
     else:
         s2_lines.append("- Visible L2 Order-Book Depth: UNAVAILABLE — exchange book snapshots failed")
@@ -1091,6 +1096,17 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         },
         "liquidations_estimated_cmc": {
             "scope": "all_crypto",
+            "scope_per_field": {
+                "total_24h_usd": "all_crypto",
+                "longs_24h_usd": "all_crypto",
+                "shorts_24h_usd": "all_crypto",
+                "change_24h_pct": "all_crypto",
+                "shorts_cluster_24h": "btc_model_estimate",
+                "longs_cluster_24h": "btc_model_estimate",
+                "magnet_7d": "btc_model_estimate",
+                "above_share_pct": "btc_model_estimate",
+            },
+            "btc_model_map_horizons_unavailable": ["30d"],
             "total_24h_usd": _num(cmc_ex.get("liq_total"), 2) if cmc_ex.get("liq_total") and cmc_ex["liq_total"] > 0 else None,
             "longs_24h_usd": _num(cmc_ex.get("liq_longs"), 2) if cmc_ex.get("liq_total") and cmc_ex["liq_total"] > 0 else None,
             "shorts_24h_usd": _num(cmc_ex.get("liq_shorts"), 2) if cmc_ex.get("liq_total") and cmc_ex["liq_total"] > 0 else None,
@@ -1133,7 +1149,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     cm_stamps = [s[-1][0] for s in (cm_price, cm_mvrv, cm_adr, cm_iss) if s]
     s4_stamp = min(cm_stamps) if cm_stamps else 0
 
-    p30 = m30 = rp = rp_mult = live_rp_mult = live_rp_pct = rp_ts = a30 = i30 = None
+    p30 = m30 = rp = rp_mult = live_rp_mult = live_rp_pct = rp_ts = rp_input_price = rp_input_mvrv = a30 = i30 = None
     if cm_price:
         p30 = C.pct_change(cm_price, 30)
         s4_lines.append(f"- Price (CoinMetrics 1D, as of {ymd(cm_price[-1][0])}): ${cm_price[-1][1]:,.2f}" + (f" · 30d {fmt_signed(p30, 1, '%')}" if p30 is not None else ""))
@@ -1146,9 +1162,13 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         common_ts = sorted(set(price_by_ts) & set(mvrv_by_ts))
         if common_ts and mvrv_by_ts[common_ts[-1]] > 0:
             rp_ts = common_ts[-1]
-            rp = price_by_ts[rp_ts] / mvrv_by_ts[rp_ts]
-            rp_mult = price_by_ts[rp_ts] / rp
-            s4_lines.append(f"- Realised price: ${rp:,.2f} (DERIVED: {ymd(rp_ts)} CoinMetrics close / MVRV — realised cap itself is not in free tier)")
+            rp_input_price = price_by_ts[rp_ts]
+            rp_input_mvrv = mvrv_by_ts[rp_ts]
+            rp = rp_input_price / rp_input_mvrv
+            rp_mult = rp_input_price / rp
+            s4_lines.append(
+                f"- Realised price: ${rp:,.2f} (DERIVED: {ymd(rp_ts)} CoinMetrics close ${rp_input_price:,.2f} / MVRV {rp_input_mvrv:.4f} — realised cap itself is not in free tier)"
+            )
             if live_spot_ref and rp > 0:
                 live_rp_mult = live_spot_ref / rp
                 live_rp_pct = (live_spot_ref / rp - 1.0) * 100.0
@@ -1300,6 +1320,10 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "mvrv_30d_pct": _num(m30, 2),
         "mvrv_z_score": _num(mvrv_z, 2),
         "realised_price_derived_usd": _num(rp, 2),
+        "realised_price_input_price_usd": _num(rp_input_price, 2),
+        "realised_price_input_mvrv": _num(rp_input_mvrv, 4),
+        "realised_price_formula": "coinmetrics_price_usd(t) / coinmetrics_mvrv(t)",
+        "price_to_realised_basis_ts": int(rp_ts) if rp_ts else None,
         "price_to_realised_ratio": _num(rp_mult, 4),
         "live_spot_to_realised_ratio": _num(live_rp_mult, 4),
         "live_spot_vs_realised_pct": _num(live_rp_pct, 2),
@@ -1722,7 +1746,75 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "need >=18h for 24H pack delta (accumulates automatically on hourly runs)"
         )
 
-    # ------------------------------------------------------------ HEADER & META (honest spoke-vs-hub rollup)
+    # ------------------------------------------------------------ 9. INTRADAY & MARKET CONDITIONS (F1-F4, F8-F11)
+    bin_1m_rows = S.get_minute_bars(con, "binance", "BTCUSDT", limit=480)
+    okx_1m_rows = S.get_minute_bars(con, "okx", "BTC-USDT-SWAP", limit=360)
+    okx_t5m = S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "5m")
+    okx_t15m = S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "15m")
+    okx_oi5m = [(r[0], r[1], r[2]) for r in con.execute(
+        "SELECT ts, oi_btc, oi_usd FROM open_interest WHERE venue='okx' AND symbol='BTC-USDT-SWAP-5M' ORDER BY ts ASC"
+    ).fetchall()]
+    b1m_ex = extras.get("binance-1m") or {}
+    mc_ex = extras.get("market-conditions") or {}
+    cg_global_obj = m_derivs.get("coinglass_btc_global")
+
+    m_intraday = IDAY.build_intraday_bundle(
+        bin_1m_rows,
+        okx_1m_rows,
+        okx_t5m,
+        okx_t15m,
+        okx_oi5m,
+        okx_ex,
+        b1m_ex.get("ticker_24hr"),
+        b_h1_closed,
+        b_d1_closed,
+        m_spot_flow["spot_cvd_btc"],
+        m_derivs["perp_cvd_btc"],
+        cg_global_obj,
+        now_ts,
+    )
+    m_market_conditions = {
+        "usdt_peg": mc_ex.get("usdt_peg") or {"status": "UNAVAILABLE", "reason": "USDT/USD ticker not fetched", "venues": {}},
+        "news_headlines": mc_ex.get("news_headlines") or [],
+        "news_note": mc_ex.get("news_note") or "public RSS not fetched; inactive local shock_flag does not prove zero news",
+        "venue_spot_spread_pct": _num(spread_pct, 4),
+        "venue_disruption_detected": bool(spread_pct is not None and spread_pct > 0.5),
+    }
+
+    s9_lines = []
+    r24 = m_intraday.get("rolling_24h_spot")
+    if r24:
+        s9_lines.append(
+            f"- Rolling 24H Binance BTCUSDT ({r24['window_type']}): ${r24['low']:,.2f} – ${r24['high']:,.2f} "
+            f"(chg {fmt_signed(r24['price_change_pct'], 2, '%')} · vol {r24['volume_btc']:,.1f} BTC)"
+        )
+    mt_w = (m_intraday.get("matched_positioning_table") or {}).get("windows") or {}
+    mt_parts = []
+    for wk in ("15m", "1h", "4h", "24h"):
+        row = mt_w.get(wk) or {}
+        if row.get("price_chg_pct") is not None or row.get("spot_cvd_btc") is not None:
+            px_s = fmt_signed(row.get("price_chg_pct"), 2, "%") if row.get("price_chg_pct") is not None else "n/a"
+            sc_s = fmt_signed(row.get("spot_cvd_btc"), 0) if row.get("spot_cvd_btc") is not None else "n/a"
+            pc_s = fmt_signed(row.get("perp_cvd_btc"), 0) if row.get("perp_cvd_btc") is not None else "n/a"
+            mt_parts.append(f"{wk}: px {px_s} / sCVD {sc_s} / pCVD {pc_s}")
+    if mt_parts:
+        s9_lines.append("- Matched Window Summary (Binance spot / OKX perp): " + " | ".join(mt_parts))
+    ccam_obj = m_intraday.get("ccam") or {}
+    eac_obj = m_intraday.get("eac") or {}
+    ccam_s = " · ".join(f"{k.upper()}={v['status']}" for k, v in ccam_obj.items())
+    s9_lines.append(f"- Candle-Close Anomaly Monitor (CCAM 6m/24m/144m): {ccam_s} · EAC={eac_obj.get('status')}")
+    peg = m_market_conditions["usdt_peg"]
+    if peg.get("venues"):
+        p_s = " · ".join(f"{v} ${d['price']:.5f} ({d['deviation_bps']:+.1f} bps)" for v, d in sorted(peg["venues"].items()))
+        s9_lines.append(f"- USDT/USD Peg Canary ({peg['status']}): {p_s}")
+    else:
+        s9_lines.append("- USDT/USD Peg Canary: UNAVAILABLE — USDT/USD quotes not fetched")
+    if m_market_conditions["news_headlines"]:
+        top_n = " | ".join(f"[{h['source']}] {h['title'][:75]}" for h in m_market_conditions["news_headlines"][:2])
+        s9_lines.append(f"- Latest RSS Headlines (event time unknown; pub time in JSON): {top_n}")
+    md_sections.append(("## 9 INTRADAY RISK, CCAM/EAC & MARKET CONDITIONS · F1–F11", s9_lines))
+
+    # ------------------------------------------------------------ D1/D2/D3/D4/D5 HEADER, STATUS REASONS & SOURCE REGISTRY
     _GAP_OWNER = {
         "sopr": "onchain",
         "sth_sopr": "onchain",
@@ -1739,6 +1831,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "power_law_gap_pct": "macro",
         "btc_gold_z52": "macro",
     }
+    status_reasons = []
     for s in sections_meta:
         sid = s["id"]
         tol = float(TOLERANCE_H.get(sid, 24.0))
@@ -1747,16 +1840,43 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         s["max_age_h"] = tol
         s["expires_ts"] = int(s["stamp"] + tol * 3600) if s.get("stamp") else None
         s["collection_status"] = coll_st
+        s["freshness_status"] = "OK" if coll_st == "OK" else coll_st
         s["section_gaps"] = sec_gaps
         s["gap_count"] = len(sec_gaps)
         if coll_st == "OK" and sec_gaps:
             s["completeness_status"] = "INCOMPLETE"
             s["status"] = "DEGRADED"
+            status_reasons.append({
+                "code": "SECTION_GAPS",
+                "section": sid,
+                "fields": sec_gaps,
+                "last_success_ts": s.get("stamp"),
+                "impact": f"missing optional/on-chain fields in {sid}; core data remains usable",
+            })
+        elif coll_st != "OK":
+            s["completeness_status"] = "INCOMPLETE"
+            status_reasons.append({
+                "code": f"SECTION_{coll_st}",
+                "section": sid,
+                "fields": [],
+                "last_success_ts": s.get("stamp"),
+                "impact": f"section {sid} is {coll_st} relative to {tol:.1f}h freshness limit",
+            })
         else:
-            s["completeness_status"] = "COMPLETE" if coll_st == "OK" else "INCOMPLETE"
+            s["completeness_status"] = "COMPLETE"
+
+    cal_st = (m_usd_cal or {}).get("status")
+    cal_ok = cal_st in ("OK", "CARRIED")
+    if not cal_ok:
+        status_reasons.append({
+            "code": f"CALENDAR_{cal_st or 'UNAVAILABLE'}",
+            "section": "macro",
+            "fields": ["macro.usd_calendar"],
+            "last_success_ts": (m_usd_cal or {}).get("fetched_ts"),
+            "impact": (m_usd_cal or {}).get("reason") or "upcoming USD macro calendar incomplete or stale",
+        })
 
     core_complete = all(s["collection_status"] == "OK" for s in sections_meta)
-    cal_ok = (m_usd_cal or {}).get("status") in ("OK", "CARRIED")
     full_complete = core_complete and (not gaps_list) and cal_ok
     if all(s["collection_status"] == "MISSING" for s in sections_meta):
         hub_status = "OFFLINE"
@@ -1767,7 +1887,71 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     valid_stamps = [s["stamp"] for s in sections_meta if s["stamp"]]
     newest_ts = max(valid_stamps) if valid_stamps else now_ts
     oldest_ts = min(valid_stamps) if valid_stamps else now_ts
+    all_obs_stamps = list(valid_stamps)
+    for t_cand in (
+        (m_spot_flow.get("ts")),
+        (m_derivs.get("ts")),
+        ((m_derivs.get("coinglass_btc_global") or {}).get("ts")),
+        (m_onchain.get("price_ts")),
+        (m_onchain.get("algoros_ts")),
+        ((m_network or {}).get("ts")),
+    ):
+        if t_cand:
+            all_obs_stamps.append(int(t_cand))
+    true_oldest_ts = min(all_obs_stamps) if all_obs_stamps else oldest_ts
+    true_newest_ts = max(all_obs_stamps) if all_obs_stamps else newest_ts
     built_str = dual(now_ts)
+
+    # D4: Exact closed-1H 24h interval change separate from snapshot-to-snapshot delta
+    interval_delta_24h = None
+    w_d24, _ = C.contiguous_window(b_h1_closed, 24, 3600, end_ts=now_ts)
+    if w_d24:
+        interval_delta_24h = {
+            "basis": "exact_24_closed_1h_binance_bars",
+            "start_ts": int(w_d24[0][0]),
+            "end_ts": int(w_d24[-1][0]) + 3600,
+            "spot_pct": _num((float(w_d24[-1][4]) / float(w_d24[0][1]) - 1.0) * 100.0, 3) if float(w_d24[0][1]) > 0 else None,
+            "spot_cvd_btc": m_spot_flow["spot_cvd_btc"]["24h"],
+        }
+    if isinstance(m_delta, dict):
+        hrs_d = m_delta.get("hours_ago")
+        m_delta["exact_24h_match"] = bool(hrs_d is not None and abs(float(hrs_d) - 24.0) <= 1.0)
+        m_delta["elapsed_label"] = f"{hrs_d:.1f}h snapshot delta" if hrs_d is not None else "unknown"
+
+    # D3: Compact source registry separating USD vs USDT and documenting formulas/cadence
+    source_registry = [
+        {"group": "structure", "venue": "binance", "symbol": "BTCUSDT", "market_type": "spot", "quote_currency": "USDT", "units": "USDT/BTC", "cadence": "closed_1h_4h_1d", "epistemic_class": "OBSERVED/DERIVED", "endpoint_or_formula": "data-api.binance.vision/api/v3/klines"},
+        {"group": "spot_flow.cvd", "venue": "binance", "symbol": "BTCUSDT", "market_type": "spot", "quote_currency": "USDT", "units": "BTC", "cadence": "closed_1m_1h_1d", "epistemic_class": "OBSERVED", "endpoint_or_formula": "2 * taker_buy_base - volume_btc"},
+        {"group": "spot_flow.cb_prem", "venue": "coinbase_vs_binance", "symbol": "BTC-USD vs BTCUSDT", "market_type": "spot", "quote_currency": "USD_vs_USDT_unadjusted", "units": "USD/bps", "cadence": "live_and_1h", "epistemic_class": "DERIVED", "endpoint_or_formula": "(coinbase_usd - binance_usdt) / binance_usdt * 10000"},
+        {"group": "derivs.okx", "venue": "okx", "symbol": "BTC-USDT-SWAP", "market_type": "perpetual", "quote_currency": "USDT", "units": "BTC/USD/pct", "cadence": "live_and_closed_5m_15m_1h_4h_1d", "epistemic_class": "OBSERVED/DERIVED", "endpoint_or_formula": "okx/api/v5/public+rubik"},
+        {"group": "derivs.coinglass", "venue": "coinglass_all_venues", "symbol": "BTC", "market_type": "derivatives_agg", "quote_currency": "USD", "units": "USD/pct", "cadence": "live_snapshot", "epistemic_class": "MODEL_OR_AGG", "endpoint_or_formula": "coinglass.com/currencies/BTC __NEXT_DATA__"},
+        {"group": "onchain.coinmetrics", "venue": "coinmetrics", "symbol": "BTC", "market_type": "onchain", "quote_currency": "USD", "units": "USD/ratio/count", "cadence": "daily_t_minus_1", "epistemic_class": "OBSERVED/DERIVED", "endpoint_or_formula": "realised_price = price_usd(t) / mvrv(t)"},
+        {"group": "onchain.algoros", "venue": "algoros", "symbol": "BTC", "market_type": "onchain", "quote_currency": "USD/ratio", "units": "ratio/USD", "cadence": "daily", "epistemic_class": "OBSERVED", "endpoint_or_formula": "algoros.ai/metrics/* own-node SSR"},
+        {"group": "onchain.kote", "venue": "kotecharts", "symbol": "BTC", "market_type": "onchain", "quote_currency": "BTC/USD/pct", "units": "BTC/USD/pct", "cadence": "daily_closed_utc", "epistemic_class": "OBSERVED", "endpoint_or_formula": "kotecharts.com/api/v1/public/charts/*"},
+        {"group": "flows.etf", "venue": "cmc", "symbol": "US_SPOT_BTC_ETF", "market_type": "etf_netflow", "quote_currency": "USD", "units": "USD", "cadence": "trading_days", "epistemic_class": "OBSERVED", "endpoint_or_formula": "cmc etf overview chart (excludes MSBT)"},
+        {"group": "macro", "venue": "yahoo_fred", "symbol": "TNX/DFII10/DXY/VIX/SPX/WALCL/TGA/RRP/HY/ECB", "market_type": "macro", "quote_currency": "USD/pct", "units": "index/pct/USD_B", "cadence": "daily_or_weekly", "epistemic_class": "OBSERVED/DERIVED", "endpoint_or_formula": "net_liq = (WALCL - TGA)/1000 - RRP"},
+    ]
+
+    derived_provenance = {
+        "realised_price": {
+            "formula": "coinmetrics_price_usd(t) / coinmetrics_mvrv(t)",
+            "basis_ts": int(rp_ts) if rp_ts else None,
+            "input_price_usd": _num(rp_input_price, 2),
+            "input_mvrv": _num(rp_input_mvrv, 4),
+            "output_usd": _num(rp, 2),
+        },
+        "iv_rv_spread_vol_pts": {
+            "formula": "deribit_dvol_pct - binance_1d_rv30_pct",
+            "input_dvol": _num(der_ex.get("dvol"), 2),
+            "input_rv30_pct": _num(rv30_cur, 2) if der_ex.get("dvol") is not None else None,
+            "output_vol_pts": _num(var_prem, 2),
+        },
+        "coinbase_premium_bps": {
+            "formula": "(coinbase_btc_usd - binance_btcusdt) / binance_btcusdt * 10000",
+            "quote_adjustment": "unadjusted USD vs USDT",
+            "output_bps": _num(cb_prem_bps, 2),
+        },
+    }
 
     kote_src_stamps = [t for t in (kote_daily_ts, pl_ts if power_law_gap_pct is not None else None) if t]
     kote_src_ts = min(kote_src_stamps) if kote_src_stamps else 0
@@ -1778,6 +1962,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         else "kote UNAVAILABLE — key missing or feed stale"
     )
     flags_with_gaps = list(flags) + [f"Gaps: {', '.join(gaps_list)}" if gaps_list else "Gaps: none"]
+    if status_reasons:
+        flags_with_gaps.append("Status reasons: " + "; ".join(f"{r['code']}({r['section']})" for r in status_reasons))
 
     header = [
         f"# PACK {int(pack_no)} · built {built_str} · {PACK_VERSION} · {'COMPLETE' if full_complete else 'PARTIAL'}",
@@ -1819,11 +2005,18 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "as_of": dual(oldest_ts),
         "as_of_ts": oldest_ts,
         "newest_ts": newest_ts,
+        "oldest_obs_ts": true_oldest_ts,
+        "newest_obs_ts": true_newest_ts,
+        "analysis_cutoff_ts": now_ts,
+        "bar_timing_note": "open_ts stored in closed bar objects; close_ts = open_ts + interval_sec",
         "complete": full_complete,
         "core_complete": core_complete,
         "full_complete": full_complete,
         "hub_status": hub_status,
+        "status_reasons": status_reasons,
         "build_cadence": m_cadence,
+        "source_registry": source_registry,
+        "derived_provenance": derived_provenance,
         "sections": sections_meta,
         "flags": flags_with_gaps,
         "gaps": gaps_list,
@@ -1834,6 +2027,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "flows": m_flows,
         "macro": m_macro,
         "network": m_network,
+        "intraday": m_intraday,
+        "market_conditions": m_market_conditions,
+        "interval_delta_24h": interval_delta_24h,
         "delta_24h": m_delta,
     }
     meta = {
