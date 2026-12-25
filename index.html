@@ -22,6 +22,13 @@
   .chip.ok{border-color:#1e4a37}
   .chip.warn{border-color:#4a3a1e;color:var(--warn)}
   .actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0 8px}
+  details.legacy-tools{margin:4px 0 10px}
+  details.legacy-tools summary{cursor:pointer;font-size:12.5px;color:var(--dim);user-select:none;list-style:none;display:inline-flex;align-items:center;gap:6px;padding:3px 0}
+  details.legacy-tools summary::-webkit-details-marker{display:none}
+  details.legacy-tools summary::before{content:"▸";color:var(--accent)}
+  details.legacy-tools[open] summary::before{content:"▾"}
+  details.legacy-tools summary:hover{color:var(--fg)}
+  .legacy-row{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 2px;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px}
   .check{font-size:12px;color:var(--dim);margin:0 0 12px;min-height:16px}
   .check b{color:var(--fg);font-weight:600}
   .check.changed b{color:var(--ok)}
@@ -51,17 +58,21 @@
   </header>
   <div class="strip" id="strip"></div>
   <div class="actions">
-    <button class="quick active-mode" id="copyQuick" disabled title="Daily 2-minute check: same live PACK data + concise ~300-word Quick Cockpit prompt">Copy Quick Pack</button>
-    <button class="deep" id="copyDeep" disabled title="Weekly or alert-triggered review: same live PACK data + full 3-stage Navigator v1.3 prompt">Copy Deep Pack</button>
-    <button class="vault" id="copyVault" disabled title="2027 0.20 BTC Spot Swing &amp; USDT Vault protocol: same live PACK data + contradiction-free v2.0 prompt">Copy 2027 Vault Pack</button>
-    <button id="reread" title="Re-fetch the latest published pack">Re-read</button>
     <button id="refresh" title="Open BTC-AI-Navigator's own build workflow, then re-read">Refresh ⇢ rebuild</button>
-    <a href="./desk/" style="display:inline-flex;align-items:center;font:inherit;font-size:14px;padding:9px 16px;border-radius:10px;border:1px solid #264056;background:#111922;color:var(--accent);text-decoration:none;">BTC Companion 2027+ ↗</a>
+    <button id="reread" title="Re-fetch the latest published pack and SMI verdict">Re-read</button>
+    <button class="vault active-mode" id="copyVault" disabled title="2027 0.20 BTC Spot Swing &amp; USDT Vault protocol: same live PACK data + contradiction-free v2.0 prompt">Copy 2027 Vault Pack</button>
   </div>
+  <details class="legacy-tools">
+    <summary>Legacy / More tools</summary>
+    <div class="legacy-row">
+      <button class="quick" id="copyQuick" disabled title="Daily 2-minute check: same live PACK data + concise ~300-word Quick Cockpit prompt">Copy Quick Pack</button>
+      <button class="deep" id="copyDeep" disabled title="Weekly or alert-triggered review: same live PACK data + full 3-stage Navigator v1.3 prompt">Copy Deep Pack (v1.3)</button>
+      <a href="./desk/" style="display:inline-flex;align-items:center;font:inherit;font-size:14px;padding:9px 16px;border-radius:10px;border:1px solid #264056;background:#111922;color:var(--accent);text-decoration:none;">BTC Companion 2027+ ↗</a>
+    </div>
+  </details>
   <p class="check" id="check"></p>
   <p class="note">Standalone &amp; self-collected: Binance Vision · OKX · Coinbase · Kraken · Deribit · CoinGlass · CoinMarketCap · CoinMetrics · Algoros · Kote Charts · DefiLlama · Yahoo Finance · FRED · ForexFactory · Alternative.me.
-  Same closed-UTC data first: <b>Copy Quick Pack</b> for your 2-minute daily check, <b>Copy Deep Pack</b> for weekly or alert-triggered 3-stage reviews (<code>v1.3</code>), <b>Copy 2027 Vault Pack</b> for the <code>0.20 BTC</code> USDT Vault protocol (<code>v2.0</code>).
-  <b>Refresh ⇢ rebuild</b> opens this repo's build workflow — press <b>Run workflow</b> (~15s), wait for Pages to deploy, then click <b>Re-read</b> (best-effort GitHub schedule; press <b>Refresh ⇢ rebuild</b> anytime for a fresh live pack).</p>
+  Core daily workflow: use the <b>SMI v1.0 panel</b> below for independent analysis, <b>Copy 2027 Vault Pack</b> for the <code>0.20 BTC</code> USDT Vault protocol (<code>v2.0</code>), and <b>Refresh ⇢ rebuild</b> → <b>Re-read</b> to fetch a fresh live pack and SMI verdict together. Older packs (<b>Quick</b>, <b>Deep v1.3</b>) and <b>BTC Companion 2027+</b> live under <b>Legacy / More tools</b>.</p>
   <section id="smi-root" aria-label="BTC Strategic Market Intelligence"></section>
   <pre id="body" class="err">loading pack…</pre>
 </div>
@@ -72,7 +83,7 @@ const WORKFLOW = "https://github.com/aikeluargalee-tech/BTC-AI-Navigator/actions
 let DEEP_RAW = "";
 let QUICK_RAW = "";
 let VAULT_RAW = "";
-let VIEW_MODE = "quick";
+let VIEW_MODE = "vault";
 let LAST_AT = null;
 
 function chip(s){
@@ -84,8 +95,8 @@ function chip(s){
 function stamp(){
   const d = new Date();
   const f = x => x.toISOString().slice(0,19).replace("T"," ");
-  const sgt = new Date(d.getTime() + 8*3600*1000);
-  return f(d) + " UTC / " + f(sgt) + " SGT";
+  const myt = new Date(d.getTime() + 8*3600*1000);
+  return f(d) + " UTC / " + f(myt) + " MYT (UTC+8)";
 }
 
 function renderView(){
@@ -106,10 +117,12 @@ function renderView(){
 
 async function copyText(text, btn, label){
   if (!text) return;
+  const orig = btn.dataset.label || btn.textContent;
+  btn.dataset.label = orig;
   try{
     await navigator.clipboard.writeText(text);
     btn.textContent = `Copied ${label} (${text.length.toLocaleString()} chars)`;
-    setTimeout(() => btn.textContent = `Copy ${label} Pack`, 1600);
+    setTimeout(() => btn.textContent = orig, 1600);
   }catch(e){
     let ok = false;
     try{
@@ -119,7 +132,7 @@ async function copyText(text, btn, label){
       ta.remove();
     }catch(_){ ok = false; }
     btn.textContent = ok ? `Copied ${label}` : "Copy failed — select manually";
-    setTimeout(() => btn.textContent = `Copy ${label} Pack`, 2000);
+    setTimeout(() => btn.textContent = orig, 2000);
   }
 }
 
@@ -219,7 +232,10 @@ $("copyVault").onclick = () => {
   copyText(VAULT_RAW, $("copyVault"), "2027 Vault");
 };
 
-$("reread").onclick = () => load(true);
+$("reread").onclick = () => {
+  load(true);
+  if (typeof window.smiReread === "function") window.smiReread();
+};
 
 $("refresh").onclick = () => {
   window.open(WORKFLOW, "_blank", "noopener");

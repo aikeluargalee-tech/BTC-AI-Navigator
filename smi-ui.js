@@ -333,7 +333,6 @@
     const actions = el("div", "smi-actions");
     const copyPackBtn = el("button", "smi-btn", "Copy Strategic Intelligence Pack");
     const copyVerdictBtn = el("button", "smi-btn sec", "Copy Engine Verdict");
-    const rereadBtn = el("button", "smi-btn sec", "Re-read SMI");
     const statusMsg = el("p", "smi-status-msg",
       PINNED ? `Pinned comparison: PACK #${PINNED.verdict.identity.pack_no} (${PINNED.verdict.identity.cutoff_display})` : "Stage 1 copies prompt + metrics.json WITHOUT engine verdict for independent AI review."
     );
@@ -376,11 +375,9 @@
       const payload = buildVerdictCopy(target.verdict);
       doCopy("Engine Verdict", `SMI-Verdict-${target.verdict.identity.pack_no}.md`, payload);
     };
-    rereadBtn.onclick = () => { RETRIED = false; fetchAndVerify(root); };
 
     actions.appendChild(copyPackBtn);
     actions.appendChild(copyVerdictBtn);
-    actions.appendChild(rereadBtn);
     root.appendChild(actions);
     root.appendChild(statusMsg);
     root.appendChild(fallbackBox);
@@ -503,9 +500,21 @@
     root.appendChild(jDet);
   }
 
+  window.smiReread = () => {
+    const root = document.getElementById(ROOT_ID);
+    if (root) {
+      RETRIED = false;
+      fetchAndVerify(root);
+    }
+  };
+
   function init() {
     const root = document.getElementById(ROOT_ID);
     if (!root) return;
+    window.smiReread = () => {
+      RETRIED = false;
+      fetchAndVerify(root);
+    };
     injectStyle();
     fetchAndVerify(root);
     if (!TIMER) {
