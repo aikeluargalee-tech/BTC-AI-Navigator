@@ -408,8 +408,8 @@ def _filter_closed_okx_perp_taker_1h(raw_rows, now_s):
     return _filter_closed_okx_perp_taker(raw_rows, now_s, bar_sec=3600)
 
 
-def _filter_closed_okx_4h_oi(raw_rows, now_s):
-    """Filter OKX 4H OI history to strictly closed, aligned 4h bars; dedup exact & quarantine conflicts."""
+def _filter_closed_okx_oi(raw_rows, now_s, bar_sec=14400):
+    """Filter OKX OI history to strictly closed, aligned bars; dedup exact & quarantine conflicts."""
     slots = {}
     conflicts = set()
     for r in raw_rows or []:
@@ -424,7 +424,7 @@ def _filter_closed_okx_4h_oi(raw_rows, now_s):
         if ms < 0 or ms % 1000 != 0:
             continue
         ts_s = ms // 1000
-        if ts_s % 14400 != 0 or ts_s + 14400 > now_s:
+        if ts_s % bar_sec != 0 or ts_s + bar_sec > now_s:
             continue
         if not (oi_btc == oi_btc and oi_usd == oi_usd and oi_btc >= 0 and oi_usd >= 0):
             continue
@@ -438,6 +438,11 @@ def _filter_closed_okx_4h_oi(raw_rows, now_s):
             continue
         slots[ts_s] = vals
     return [(t, slots[t][0], slots[t][1]) for t in sorted(slots.keys())]
+
+
+def _filter_closed_okx_4h_oi(raw_rows, now_s):
+    """Filter OKX 4H OI history to strictly closed, aligned 4h bars; dedup exact & quarantine conflicts."""
+    return _filter_closed_okx_oi(raw_rows, now_s, bar_sec=14400)
 
 
 def _parse_okx_funding_state(f_cur, hist_rows, now_s):
@@ -643,35 +648,21 @@ def okx_derivs(con):
         except Exception as e:
             notes.append(f"perp-taker-{p_label}: {type(e).__name__}")
 
+    # 1H OI history (strictly closed 1H marks -> exact 1H OI delta in F4)
+    try:
+        oi1h = _get("https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=1H&limit=8")["data"]
+        oi1h_rows = _filter_closed_okx_oi(oi1h, now_s, bar_sec=3600)
+        con.execute("DELETE FROM open_interest WHERE venue='okx' AND symbol='BTC-USDT-SWAP-1H' AND ts + 3600 > ?", (now_s,))
+        con.commit()
+        if oi1h_rows:
+            put_oi_many(con, "okx", "BTC-USDT-SWAP-1H", oi1h_rows)
+    except Exception as e:
+        notes.append(f"oi-1h: {type(e).__name__}")
+
     # 5m OI history (strictly closed 5m marks -> exact 15m OI delta in F4)
     try:
         oi5 = _get("https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=5m&limit=12")["data"]
-        oi5_rows = []
-        slots = {}
-        conflicts = set()
-        for r in oi5 or []:
-            if not isinstance(r, (list, tuple)) or len(r) < 4:
-                continue
-            try:
-                ms = int(r[0])
-                b_v = float(r[2])
-                u_v = float(r[3])
-            except (TypeError, ValueError):
-                continue
-            if ms < 0 or ms % 1000 != 0:
-                continue
-            ts_s = ms // 1000
-            if ts_s % 300 != 0 or ts_s + 300 > now_s:
-                continue
-            if ts_s in conflicts:
-                continue
-            if ts_s in slots:
-                if slots[ts_s] != (b_v, u_v):
-                    conflicts.add(ts_s)
-                    slots.pop(ts_s, None)
-                continue
-            slots[ts_s] = (b_v, u_v)
-        oi5_rows = [(t, slots[t][0], slots[t][1]) for t in sorted(slots.keys())]
+        oi5_rows = _filter_closed_okx_oi(oi5, now_s, bar_sec=300)
         con.execute("DELETE FROM open_interest WHERE venue='okx' AND symbol='BTC-USDT-SWAP-5M' AND ts + 300 > ?", (now_s,))
         con.commit()
         if oi5_rows:
@@ -763,6 +754,118 @@ def _compute_options_pc_and_max_pain(all_opt, near_expiry):
         "max_pain_usd": max_pain,
         "max_pain_expiry": near_expiry if max_pain is not None else None,
     }
+
+
+def _compute_per_expiry_options(all_opt, mark_rows, spot, near_expiry, largest_expiry, now_s):
+    """T4: Build expiry-matched Deribit option summaries separating target expiry vs largest OI expiry."""
+    by_exp = {}
+    for r in all_opt or []:
+        parts = str(r.get("instrument_name", "")).split("-")
+        if len(parts) < 4:
+            continue
+        ex = parts[1]
+        opt_type = parts[3].upper()
+        if opt_type not in ("C", "P"):
+            continue
+        try:
+            strike = float(parts[2])
+        except ValueError:
+            continue
+        oi_c = float(r.get("open_interest") or 0.0)
+        if oi_c <= 0:
+            continue
+        rec = by_exp.setdefault(ex, {"call_oi": 0.0, "put_oi": 0.0, "strikes": {}})
+        c_s, p_s = rec["strikes"].get(strike, (0.0, 0.0))
+        if opt_type == "C":
+            rec["call_oi"] += oi_c
+            rec["strikes"][strike] = (c_s + oi_c, p_s)
+        else:
+            rec["put_oi"] += oi_c
+            rec["strikes"][strike] = (c_s, p_s + oi_c)
+
+    if not by_exp:
+        return []
+
+    def _exp_ts(exp_s):
+        try:
+            return calendar.timegm(time.strptime(exp_s, "%d%b%y")) + 8 * 3600
+        except ValueError:
+            return None
+
+    # Candidate material expiries: near (>=7 DTE target), largest overall OI, top 3 within 30d
+    reasons_map = {}
+    if near_expiry and near_expiry in by_exp:
+        reasons_map.setdefault(near_expiry, []).append("target_7dte")
+    if largest_expiry and largest_expiry in by_exp:
+        reasons_map.setdefault(largest_expiry, []).append("largest_oi")
+    cand_30 = []
+    for ex, rec in by_exp.items():
+        ets = _exp_ts(ex)
+        if ets is None:
+            continue
+        dte_v = (ets - now_s) / 86400.0
+        if 0.0 < dte_v <= 30.5:
+            cand_30.append((ex, rec["call_oi"] + rec["put_oi"]))
+    for ex, _ in sorted(cand_30, key=lambda x: -x[1])[:3]:
+        reasons_map.setdefault(ex, []).append("upcoming_top_oi")
+
+    iv_by_exp = {}
+    for r in mark_rows or []:
+        ex = str(r.get("instrument_name", "")).split("-")[1]
+        if ex in reasons_map and r.get("mark_iv"):
+            iv_by_exp.setdefault(ex, []).append(r)
+
+    out = []
+    for ex in sorted(reasons_map.keys(), key=lambda e: _exp_ts(e) or 9999999999):
+        ets = _exp_ts(ex)
+        if ets is None:
+            continue
+        rec = by_exp[ex]
+        call_oi = rec["call_oi"]
+        put_oi = rec["put_oi"]
+        tot_oi = call_oi + put_oi
+        pc = (put_oi / call_oi) if call_oi > 0 else None
+        strikes = sorted(rec["strikes"].keys())
+        max_pain = None
+        if strikes:
+            best_pay = None
+            for settle in strikes:
+                pay = 0.0
+                for k, (co, po) in rec["strikes"].items():
+                    if settle > k and co > 0:
+                        pay += (settle - k) * co
+                    elif settle < k and po > 0:
+                        pay += (k - settle) * po
+                if best_pay is None or pay < best_pay:
+                    best_pay = pay
+                    max_pain = settle
+        atm_iv = None
+        if spot and iv_by_exp.get(ex):
+            atm_r = min(iv_by_exp[ex], key=lambda r: abs(r["strike"] - spot))
+            atm_iv = round(float(atm_r["mark_iv"]), 2)
+        top_strikes = sorted(
+            rec["strikes"].items(),
+            key=lambda kv: -(kv[1][0] + kv[1][1]),
+        )[:5]
+        out.append({
+            "venue": "deribit",
+            "expiry": ex,
+            "expiry_ts": int(ets),
+            "expiry_utc": datetime.fromtimestamp(int(ets), tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "dte": round((ets - now_s) / 86400.0, 1),
+            "selection_reasons": reasons_map[ex],
+            "call_oi_contracts": round(call_oi, 1),
+            "put_oi_contracts": round(put_oi, 1),
+            "total_oi_contracts": round(tot_oi, 1),
+            "put_call_oi_ratio": round(pc, 3) if pc is not None else None,
+            "max_pain_usd": round(max_pain, 2) if max_pain is not None else None,
+            "atm_iv_pct": atm_iv,
+            "top_strikes": [
+                {"strike": round(float(k), 2), "call_oi": round(v[0], 1), "put_oi": round(v[1], 1)}
+                for k, v in top_strikes
+            ],
+        })
+    return out
 
 
 def deribit_derivs(con):
@@ -896,6 +999,14 @@ def deribit_derivs(con):
                 except ValueError:
                     top_dte = None
                 extra["largest_expiry"] = (top_ex, top_dte, round(oi_by_exp[top_ex]))
+            extra["per_expiry"] = _compute_per_expiry_options(
+                all_opt,
+                rows,
+                spot,
+                near,
+                extra["largest_expiry"][0] if extra.get("largest_expiry") else None,
+                now_s,
+            )
     except Exception as e:
         notes.append(f"options: {type(e).__name__}")
 
@@ -1333,6 +1444,11 @@ FRED_SERIES = {
     "RRPONTSYD": "ON RRP balance (USD billions, daily)",
     "BAMLH0A0HYM2": "US High Yield OAS credit spread %",
     "ECBDFR": "ECB deposit facility rate %",
+    "DFEDTARL": "Fed funds target range lower bound %",
+    "DFEDTARU": "Fed funds target range upper bound %",
+    "CPIAUCSL": "US CPI All Urban Consumers index (SA, monthly)",
+    "PCEPI": "US PCE price index (monthly)",
+    "PCEPILFE": "US Core PCE price index (monthly)",
 }
 
 
@@ -1532,6 +1648,44 @@ def _parse_kote_ts(raw_ts, now_s=None):
         return None
 
 
+def _extract_kote_series(payload, field_key, now_s=None, bounds=None):
+    """Extract all closed non-null (day_ts, value) points from a Kote Charts daily series payload."""
+    now_s = int(now_s if now_s is not None else time.time())
+    bounds_map = KOTE_FIELD_BOUNDS if bounds is None else bounds
+    if not isinstance(payload, dict) or payload.get("success") is False:
+        return []
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    if not isinstance(data, dict):
+        return []
+    series = data.get("series")
+    if not isinstance(series, list):
+        return []
+    b = bounds_map.get(field_key) if bounds_map else None
+    slots = {}
+    for pt in series:
+        if not isinstance(pt, dict) or pt.get("partial") is True:
+            continue
+        raw_t = pt.get("t") or pt.get("date") or pt.get("timestamp")
+        ts = _parse_kote_ts(raw_t, now_s=now_s)
+        if ts is None:
+            continue
+        if isinstance(raw_t, str) and len(raw_t.strip()) == 10 and ts + 86400 > now_s:
+            continue
+        val = pt.get(field_key)
+        if val is None or isinstance(val, bool):
+            continue
+        try:
+            fv = float(val)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(fv):
+            continue
+        if b is not None and not (b[0] <= fv <= b[1]):
+            continue
+        slots[(ts // 86400) * 86400] = fv
+    return sorted(slots.items())
+
+
 def _extract_kote_latest(payload, field_keys, now_s=None, bounds=None):
     """Extract latest closed non-null numeric fields from a Kote Charts series or snapshot payload."""
     now_s = int(now_s if now_s is not None else time.time())
@@ -1665,7 +1819,8 @@ def kote_onchain(con):
             val, ts = extracted[fk]
             day_ts = (ts // 86400) * 86400
             if tbl == "onchain":
-                put_onchain(con, db_metric, [(day_ts, val)])
+                full_series = _extract_kote_series(payload, fk, now_s=now_s) if not is_snapshot else []
+                put_onchain(con, db_metric, full_series if full_series else [(day_ts, val)])
                 if not is_snapshot:
                     onchain_stamps.append(ts)
             else:
@@ -1966,19 +2121,26 @@ def usdt_peg_and_news(con):
     peg_warn = any(abs(v["price"] - 1.0) > 0.0025 for v in usdt_quotes.values()) if usdt_quotes else None
 
     headlines = []
+    rss_ok_sources = []
     for src_name, rss_url in (
         ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
         ("Cointelegraph", "https://cointelegraph.com/rss"),
+        ("CryptoSlate", "https://cryptoslate.com/feed/"),
+        ("Decrypt", "https://decrypt.co/feed"),
     ):
         try:
             req = urllib.request.Request(rss_url, headers=UA)
             with urllib.request.urlopen(req, timeout=12) as resp:
                 xml_b = resp.read()
-            headlines.extend(_parse_rss_headlines(xml_b, src_name, now_s, max_items=6))
+            got_items = _parse_rss_headlines(xml_b, src_name, now_s, max_items=5)
+            if got_items:
+                headlines.extend(got_items)
+                rss_ok_sources.append(src_name)
         except Exception as e:
             notes.append(f"rss-{src_name.lower()}: {type(e).__name__}")
 
     headlines.sort(key=lambda x: x.get("published_ts") or 0, reverse=True)
+    src_lbl = " + ".join(rss_ok_sources) if rss_ok_sources else "none"
     extra = {
         "usdt_peg": {
             "status": "DEPEG_WARNING" if peg_warn else ("OK" if usdt_quotes else "UNAVAILABLE"),
@@ -1986,7 +2148,8 @@ def usdt_peg_and_news(con):
             "venues": usdt_quotes,
         },
         "news_headlines": headlines[:10],
-        "news_note": "public RSS headlines (CoinDesk + Cointelegraph); inactive local shock_flag alone does not prove zero news",
+        "news_sources_ok": rss_ok_sources,
+        "news_note": f"public RSS headlines ({src_lbl}); inactive local shock_flag alone does not prove zero news",
     }
     ok = bool(usdt_quotes or headlines)
     return CollectResult("market-conditions", ok, now_s if ok else 0, len(usdt_quotes) + len(headlines), note="; ".join(notes), extra=extra)

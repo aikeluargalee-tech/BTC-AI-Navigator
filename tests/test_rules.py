@@ -1236,6 +1236,132 @@ def test_usdt_peg_and_news_rss_parser():
     assert items[1]["title"] == "Future Headline" and items[1]["published_ts"] is None
 
 
+def test_okx_1h_oi_and_f4_1h_row():
+    """F4 polish: OKX 1H OI filters forming bars and populates exact 1H OI delta without interpolation."""
+    import intraday as _iday
+    import sources as _sources
+
+    base = 1798171200  # aligned 1H UTC
+    now_s = base + 2 * 3600 + 600
+    raw = [
+        [str((base + 2 * 3600) * 1000), "3000000", "30000", "1500000000"],  # forming -> must drop
+        [str((base + 3600) * 1000), "2950000", "29500", "1475000000"],
+        [str(base * 1000), "2900000", "29000", "1450000000"],
+    ]
+    cleaned = _sources._filter_closed_okx_oi(raw, now_s, bar_sec=3600)
+    assert len(cleaned) == 2 and cleaned[-1][0] == base + 3600
+
+    h1 = [(base, 49000, 49500, 48900, 49400, 100, 4940000, 55), (base + 3600, 49400, 50000, 49300, 49900, 120, 5988000, 70)]
+    bundle = _iday.build_intraday_bundle([], [], [], [], [], {}, None, h1, [], {"1h": 10.0}, {"1h": 5.0}, None, now_s, okx_oi_1h=cleaned)
+    row_1h = bundle["matched_positioning_table"]["windows"]["1h"]
+    assert row_1h["oi_delta_btc"] == 500.0
+    assert row_1h["oi_delta_usd"] == 25000000.0
+    assert row_1h["oi_source"] == "okx:open-interest-history(1H)"
+
+
+def test_kote_series_extractor_and_b2_7d_sum():
+    """B2: _extract_kote_series drops partial/future/null daily bars and preserves valid closed UTC points."""
+    import sources as _sources
+
+    now_s = 1798180000
+    payload = {
+        "success": True,
+        "data": {
+            "series": [
+                {"t": "2026-12-20", "exNetBtc": -100.5},
+                {"t": "2026-12-21", "exNetBtc": 0.0},
+                {"t": "2026-12-22", "exNetBtc": None},
+                {"t": "2026-12-23", "exNetBtc": 50.25, "partial": True},
+                {"t": "2026-12-25", "exNetBtc": 999.0},  # unclosed UTC day
+            ]
+        },
+    }
+    pts = _sources._extract_kote_series(payload, "exNetBtc", now_s=now_s)
+    assert len(pts) == 2 and pts[0][1] == -100.5 and pts[1][1] == 0.0
+
+
+def test_t1_macd_weekly_rsi_and_divergences():
+    """T1: MACD(12,26,9), RSI series, and confirmed pivot divergence detection without look-ahead."""
+    import compute as _C
+
+    closes = [100.0 + i * 0.5 + (5.0 if i % 7 == 0 else -2.0) for i in range(60)]
+    m = _C.macd(closes, 12, 26, 9)
+    assert m is not None and m["params"] == {"fast": 12, "slow": 26, "signal": 9}
+    assert len(m["hist_series"]) == len(closes)
+
+    rs = _C.rsi_series(closes, 14)
+    assert rs[13] is None and rs[14] is not None and 0.0 <= rs[-1] <= 100.0
+
+    # Construct a clear regular positive divergence: lower price low with higher oscillator reading
+    bars = [(i * 86400, 100.0, 102.0, 99.0, 100.0, 10.0) for i in range(15)]
+    osc = [50.0] * 15
+    bars[4] = (4 * 86400, 95.0, 96.0, 80.0, 85.0, 10.0)
+    osc[4] = 25.0
+    bars[10] = (10 * 86400, 90.0, 92.0, 75.0, 82.0, 10.0)
+    osc[10] = 35.0
+    divs = _C.detect_divergences(bars, osc, 86400, osc_name="rsi14", left=2, right=2)
+    assert any(d["type"] == "pos_regular" and d["confirm_ts"] == 13 * 86400 for d in divs)
+
+
+def test_t2_anchored_vp_and_t3_zone_tests():
+    """T2/T3: Anchored VP computes coverage and priority zone tests return closed 1H evidence."""
+    import sr_zones as _SRZ
+
+    base = 1798000000 - (1798000000 % 3600)
+    h1 = [(base + i * 3600, 50000.0 + (i % 5) * 50.0, 50200.0 + (i % 5) * 50.0, 49900.0, 50100.0, 100.0, 5010000.0, 60.0) for i in range(40)]
+    avp = _SRZ.build_anchored_vp(h1, base + 10 * 3600, "swing_low_1d", "test anchor")
+    assert avp is not None and avp["bars"] == 30 and avp["coverage_pct"] == 100.0
+    assert avp["val"] <= avp["poc"] <= avp["vah"]
+
+    fake_zones = {
+        "above": [{
+            "zone_id": "abc", "side": "above", "lo": 50250.0, "hi": 50350.0, "ready_ts": base,
+            "interaction": {"latest_state": "wick_rejection", "last_event_ts": base + 20 * 3600, "visits": 1, "wick_rejections": 1, "confirmed_breaches": 0, "failed_breaches": 0, "retests": 0},
+        }],
+        "inside": [], "below": [],
+    }
+    zt = _SRZ.build_priority_zone_tests(fake_zones, h1, pre_bars=2, post_bars=2)
+    assert len(zt) == 1 and len(zt[0]["candles"]) == 5
+    assert zt[0]["confirm_observable_ts"] == base + 21 * 3600
+
+
+def test_t4_per_expiry_options_separation():
+    """T4: Material expiries (target 7DTE vs largest OI) keep call/put OI, P/C, and max pain separate."""
+    import sources as _sources
+
+    now_s = 1798180000  # 2026-12-25 ~06:26 UTC
+    all_opt = [
+        {"instrument_name": "BTC-25DEC26-48000-C", "open_interest": 1000.0, "mark_iv": 60.0},
+        {"instrument_name": "BTC-25DEC26-48000-P", "open_interest": 2000.0, "mark_iv": 65.0},
+        {"instrument_name": "BTC-1JAN27-46000-C", "open_interest": 300.0, "mark_iv": 55.0},
+        {"instrument_name": "BTC-1JAN27-46000-P", "open_interest": 600.0, "mark_iv": 58.0},
+    ]
+    rows = [dict(r, strike=float(r["instrument_name"].split("-")[2])) for r in all_opt]
+    pe = _sources._compute_per_expiry_options(all_opt, rows, 49000.0, "1JAN27", "25DEC26", now_s)
+    by_ex = {x["expiry"]: x for x in pe}
+    assert "25DEC26" in by_ex and "1JAN27" in by_ex
+    assert "largest_oi" in by_ex["25DEC26"]["selection_reasons"]
+    assert "target_7dte" in by_ex["1JAN27"]["selection_reasons"]
+    assert by_ex["25DEC26"]["max_pain_usd"] == 48000.0
+    assert by_ex["1JAN27"]["max_pain_usd"] == 46000.0
+    assert by_ex["25DEC26"]["put_call_oi_ratio"] == 2.0
+
+
+def test_b5_ath_drawdown_window_scope():
+    """B5: Stored-window drawdown declares scope, peak/trough timestamps, and recovery flag."""
+    import compute as _C
+
+    bars = [
+        (0, 100.0, 120.0, 95.0, 110.0, 10.0),
+        (86400, 110.0, 115.0, 80.0, 90.0, 10.0),
+        (172800, 90.0, 105.0, 85.0, 96.0, 10.0),
+    ]
+    dd = _C.ath_drawdown(bars)
+    assert dd["scope"] == "stored_1d_window_only"
+    assert dd["peak_high_usd"] == 120.0 and dd["trough_since_peak_usd"] == 80.0
+    assert dd["drawdown_from_peak_high_pct"] == -20.0 and dd["recovered"] is False
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

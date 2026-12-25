@@ -398,3 +398,98 @@ def compute_vp_confluence(vp_map, sr_zones_result, ref_spot, near_usd=100.0):
                     })
     hits.sort(key=lambda x: (x["dist_from_spot_usd"] if x["dist_from_spot_usd"] is not None else 1e9, x["distance_usd"], x["profile"], x["band"]))
     return hits
+
+
+def build_anchored_vp(h1_closed, anchor_ts, label, reason, bin_size=100.0, va_pct=0.70):
+    """T2: Volume Profile anchored from a confirmed swing/event timestamp through latest closed 1H bar."""
+    if not h1_closed or not anchor_ts:
+        return None
+    sub = [b for b in h1_closed if int(b[0]) >= int(anchor_ts)]
+    if len(sub) < 24:
+        return None
+    vp = C.volume_profile(sub, bin_size=bin_size, va_pct=va_pct)
+    if not vp:
+        return None
+    span_h = max(1, int((int(sub[-1][0]) + 3600 - int(sub[0][0])) // 3600))
+    cov_pct = round(min(100.0, len(sub) / span_h * 100.0), 1)
+    return {
+        "anchor_label": label,
+        "anchor_reason": reason,
+        "anchor_ts": int(anchor_ts),
+        "anchor_utc": _utc_str(anchor_ts),
+        "bars": len(sub),
+        "expected_hours": span_h,
+        "coverage_pct": cov_pct,
+        "bin_size_usd": bin_size,
+        "va_pct": va_pct,
+        "poc": round(float(vp["poc"]), 2),
+        "vah": round(float(vp["vah"]), 2),
+        "val": round(float(vp["val"]), 2),
+        "hvns": [round(float(x), 2) for x in (vp.get("hvns") or [])],
+        "lvns": [round(float(x), 2) for x in (vp.get("lvns") or [])],
+        "method": "uniform_bar_spread_1h_greedy_70va_100usd_bins",
+        "approximation_note": APPROX_NOTE,
+    }
+
+
+def build_priority_zone_tests(sr_zones_result, h1_closed, pre_bars=3, post_bars=6):
+    """T3: Reproducible closed-1H candle & flow evidence around closest priority S/R zones."""
+    if not sr_zones_result or not h1_closed:
+        return []
+    picks = []
+    if sr_zones_result.get("above"):
+        picks.append(sr_zones_result["above"][0])
+    if sr_zones_result.get("inside"):
+        picks.append(sr_zones_result["inside"][0])
+    if sr_zones_result.get("below"):
+        picks.append(sr_zones_result["below"][0])
+
+    idx_by_ts = {int(b[0]): i for i, b in enumerate(h1_closed)}
+    out = []
+    for z in picks:
+        inter = z.get("interaction") or {}
+        ev_ts = inter.get("last_event_ts")
+        candles = []
+        if ev_ts is not None and int(ev_ts) in idx_by_ts:
+            ci = idx_by_ts[int(ev_ts)]
+            lo_i = max(0, ci - pre_bars)
+            hi_i = min(len(h1_closed), ci + post_bars + 1)
+            for j in range(lo_i, hi_i):
+                b = h1_closed[j]
+                ts_b, o, h, l, c, v = int(b[0]), float(b[1]), float(b[2]), float(b[3]), float(b[4]), float(b[5])
+                tbv = float(b[7]) if len(b) >= 8 else 0.0
+                delta = (2.0 * tbv - v) if tbv > 0 else None
+                z_lo, z_hi = float(z["lo"]), float(z["hi"])
+                wick_only = bool((l <= z_hi and h >= z_lo) and (c > z_hi or c < z_lo))
+                candles.append({
+                    "ts": ts_b,
+                    "utc": _utc_str(ts_b),
+                    "rel_idx": j - ci,
+                    "o": round(o, 2),
+                    "h": round(h, 2),
+                    "l": round(l, 2),
+                    "c": round(c, 2),
+                    "vol_btc": round(v, 3),
+                    "delta_btc": round(delta, 3) if delta is not None else None,
+                    "wick_vs_close": "wick_only" if wick_only else ("close_inside" if z_lo <= c <= z_hi else "clear"),
+                })
+        out.append({
+            "zone_id": z["zone_id"],
+            "side": z["side"],
+            "lo": z["lo"],
+            "hi": z["hi"],
+            "zone_ready_ts": z.get("ready_ts"),
+            "zone_ready_utc": _utc_str(z.get("ready_ts")),
+            "retest_outcome": inter.get("latest_state"),
+            "last_event_ts": ev_ts,
+            "last_event_utc": _utc_str(ev_ts),
+            "confirm_observable_ts": (int(ev_ts) + 3600) if ev_ts is not None else None,
+            "confirm_observable_utc": _utc_str(int(ev_ts) + 3600) if ev_ts is not None else None,
+            "visits": inter.get("visits", 0),
+            "wick_rejections": inter.get("wick_rejections", 0),
+            "confirmed_breaches": inter.get("confirmed_breaches", 0),
+            "failed_breaches": inter.get("failed_breaches", 0),
+            "retests": inter.get("retests", 0),
+            "candles": candles,
+        })
+    return out

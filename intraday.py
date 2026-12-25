@@ -369,6 +369,7 @@ def build_intraday_bundle(
     perp_cvd_btc,
     cg_btc_global,
     now_ts,
+    okx_oi_1h=None,
 ):
     """Build F1 (rolling 24H), F2 (1m/3m/5m/15m), F3 (short flow), F4 (matched table), F8, F9, F10."""
     bin_1m_closed = [b for b in (bin_1m or []) if int(b[0]) + 60 <= int(now_ts)]
@@ -502,6 +503,11 @@ def build_intraday_bundle(
     oi_15m_usd = _r(float(w_oi5[-1][2]) - float(w_oi5[0][2]), 2) if w_oi5 else None
     oi_15m_pct = _r((float(w_oi5[-1][1]) / float(w_oi5[0][1]) - 1.0) * 100.0, 3) if (w_oi5 and float(w_oi5[0][1]) > 0) else None
 
+    w_oi1h, _ = C.contiguous_window(okx_oi_1h, 2, 3600, end_ts=now_ts) if okx_oi_1h else ([], {})
+    oi_1h_btc = _r(float(w_oi1h[-1][1]) - float(w_oi1h[0][1]), 3) if w_oi1h else None
+    oi_1h_usd = _r(float(w_oi1h[-1][2]) - float(w_oi1h[0][2]), 2) if w_oi1h else None
+    oi_1h_pct = _r((float(w_oi1h[-1][1]) / float(w_oi1h[0][1]) - 1.0) * 100.0, 3) if (w_oi1h and float(w_oi1h[0][1]) > 0) else None
+
     p15_ret, _ = _bar_return_pct(bin_15m, 1, 900, now_ts)
     p1h_ret, _ = _bar_return_pct(b_h1_closed, 1, 3600, now_ts)
     p4h_ret, _ = _bar_return_pct(b_h1_closed, 4, 3600, now_ts)
@@ -535,10 +541,11 @@ def build_intraday_bundle(
             },
             "1h": {
                 "price_chg_pct": p1h_ret,
-                "oi_delta_btc": None,
-                "oi_delta_usd": None,
-                "oi_delta_pct": None,
-                "oi_reason": "UNAVAILABLE — OKX 4H OI history does not support exact 1H delta without extra 1H OI polling",
+                "oi_delta_btc": oi_1h_btc,
+                "oi_delta_usd": oi_1h_usd,
+                "oi_delta_pct": oi_1h_pct,
+                "oi_source": "okx:open-interest-history(1H)" if w_oi1h else None,
+                "oi_reason": None if w_oi1h else "UNAVAILABLE — OKX 1H OI history missing contiguous closed pair",
                 "spot_cvd_btc": (spot_cvd_btc or {}).get("1h"),
                 "perp_cvd_btc": (perp_cvd_btc or {}).get("1h"),
                 "btc_liq_longs_usd": None,

@@ -442,3 +442,148 @@ def bs_25d_strikes(spot, atm_iv_pct, dte):
     put_k = float(spot) * math.exp(-z * sig_sqrt_t + drift)
     call_k = float(spot) * math.exp(z * sig_sqrt_t + drift)
     return put_k, call_k
+
+
+def ema_series(vals, n):
+    """Return EMA series aligned with vals (None before index n-1)."""
+    out = [None] * len(vals)
+    if len(vals) < n or n <= 0:
+        return out
+    k = 2.0 / (n + 1.0)
+    e = sum(vals[:n]) / n
+    out[n - 1] = e
+    for i in range(n, len(vals)):
+        e = vals[i] * k + e * (1.0 - k)
+        out[i] = e
+    return out
+
+
+def rsi_series(closes, n=14):
+    """Return Wilder RSI series aligned with closes (None before index n)."""
+    out = [None] * len(closes)
+    if len(closes) < n + 1 or n <= 0:
+        return out
+    gains = [max(closes[i] - closes[i - 1], 0.0) for i in range(1, len(closes))]
+    losses = [max(closes[i - 1] - closes[i], 0.0) for i in range(1, len(closes))]
+    ag = sum(gains[:n]) / n
+    al = sum(losses[:n]) / n
+    out[n] = (100.0 if ag > 0 else 50.0) if al == 0 else (100.0 - 100.0 / (1.0 + ag / al))
+    for i in range(n, len(gains)):
+        ag = (ag * (n - 1) + gains[i]) / n
+        al = (al * (n - 1) + losses[i]) / n
+        out[i + 1] = (100.0 if ag > 0 else 50.0) if al == 0 else (100.0 - 100.0 / (1.0 + ag / al))
+    return out
+
+
+def macd(closes, fast=12, slow=26, signal=9):
+    """T1: Standard MACD(12, 26, 9) returning latest values, warmup count, and aligned series."""
+    if len(closes) < slow + signal:
+        return None
+    ef = ema_series(closes, fast)
+    es = ema_series(closes, slow)
+    line = [(ef[i] - es[i]) if (ef[i] is not None and es[i] is not None) else None for i in range(len(closes))]
+    valid_idx = [i for i, v in enumerate(line) if v is not None]
+    if len(valid_idx) < signal:
+        return None
+    valid_vals = [line[i] for i in valid_idx]
+    sig_valid = ema_series(valid_vals, signal)
+    sig_series = [None] * len(closes)
+    hist_series = [None] * len(closes)
+    for pos, idx in enumerate(valid_idx):
+        sv = sig_valid[pos]
+        if sv is not None:
+            sig_series[idx] = sv
+            hist_series[idx] = line[idx] - sv
+    if sig_series[-1] is None:
+        return None
+    return {
+        "params": {"fast": fast, "slow": slow, "signal": signal},
+        "bars_used": len(closes),
+        "macd": round(line[-1], 2),
+        "signal": round(sig_series[-1], 2),
+        "histogram": round(hist_series[-1], 2),
+        "line_series": line,
+        "signal_series": sig_series,
+        "hist_series": hist_series,
+    }
+
+
+def detect_divergences(bars, osc_values, step_sec, osc_name="rsi14", left=2, right=2, max_bars_back=120):
+    """T1: Detect confirmed regular bullish/bearish divergences strictly using closed fractal pivots."""
+    if not bars or not osc_values or len(bars) != len(osc_values):
+        return []
+    start = max(0, len(bars) - max_bars_back)
+    hi_pivs = []
+    lo_pivs = []
+    for i in range(max(start, left), len(bars) - right):
+        ov = osc_values[i]
+        if ov is None or not math.isfinite(float(ov)):
+            continue
+        hi = float(bars[i][2])
+        lo = float(bars[i][3])
+        others = [j for j in range(i - left, i + right + 1) if j != i]
+        if all(hi >= float(bars[j][2]) for j in others) and any(hi > float(bars[j][2]) for j in others):
+            hi_pivs.append((i, int(bars[i][0]), hi, float(ov)))
+        if all(lo <= float(bars[j][3]) for j in others) and any(lo < float(bars[j][3]) for j in others):
+            lo_pivs.append((i, int(bars[i][0]), lo, float(ov)))
+
+    divs = []
+    # Check consecutive pivot pairs for regular bearish (price HH, osc LH) & bullish (price LL, osc HL)
+    for (i1, t1, p1, o1), (i2, t2, p2, o2) in zip(hi_pivs, hi_pivs[1:]):
+        if p2 > p1 and o2 < o1:
+            divs.append({
+                "type": "neg_regular",
+                "oscillator": osc_name,
+                "pivot_1_ts": t1,
+                "pivot_2_ts": t2,
+                "confirm_ts": t2 + (right + 1) * int(step_sec),
+                "price_1": round(p1, 2),
+                "price_2": round(p2, 2),
+                "osc_1": round(o1, 2),
+                "osc_2": round(o2, 2),
+            })
+    for (i1, t1, p1, o1), (i2, t2, p2, o2) in zip(lo_pivs, lo_pivs[1:]):
+        if p2 < p1 and o2 > o1:
+            divs.append({
+                "type": "pos_regular",
+                "oscillator": osc_name,
+                "pivot_1_ts": t1,
+                "pivot_2_ts": t2,
+                "confirm_ts": t2 + (right + 1) * int(step_sec),
+                "price_1": round(p1, 2),
+                "price_2": round(p2, 2),
+                "osc_1": round(o1, 2),
+                "osc_2": round(o2, 2),
+            })
+    divs.sort(key=lambda d: d["confirm_ts"], reverse=True)
+    return divs[:4]
+
+
+def ath_drawdown(bars):
+    """B5: Peak/trough drawdown strictly within stored closed 1D bars (not all-time pre-store history)."""
+    if not bars:
+        return None
+    ath_bar = max(bars, key=lambda b: float(b[2]))
+    ath_idx = bars.index(ath_bar)
+    ath_high = float(ath_bar[2])
+    ath_close_max = max(float(b[4]) for b in bars)
+    since = bars[ath_idx:]
+    trough_bar = min(since, key=lambda b: float(b[3]))
+    cur_close = float(bars[-1][4])
+    recovered = bool(cur_close >= ath_high)
+    return {
+        "scope": "stored_1d_window_only",
+        "window_bars": len(bars),
+        "window_start_ts": int(bars[0][0]),
+        "window_end_ts": int(bars[-1][0]),
+        "peak_high_usd": round(ath_high, 2),
+        "peak_high_ts": int(ath_bar[0]),
+        "peak_close_usd": round(ath_close_max, 2),
+        "trough_since_peak_usd": round(float(trough_bar[3]), 2),
+        "trough_since_peak_ts": int(trough_bar[0]),
+        "current_close_usd": round(cur_close, 2),
+        "drawdown_from_peak_high_pct": round((cur_close / ath_high - 1.0) * 100.0, 2) if ath_high > 0 else None,
+        "drawdown_from_peak_close_pct": round((cur_close / ath_close_max - 1.0) * 100.0, 2) if ath_close_max > 0 else None,
+        "recovered": recovered,
+        "recovery_criterion": "closed_1d_close >= peak_high_usd",
+    }

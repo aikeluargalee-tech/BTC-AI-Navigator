@@ -264,7 +264,7 @@ def prune_old(con, now_ts):
     con.execute("DELETE FROM klines WHERE interval='1Dutc' AND ts < ?", (now_ts - 2000 * 86400,))
     con.execute("DELETE FROM perp_taker WHERE interval='1H' AND ts < ?", (now_ts - 60 * 86400,))
     con.execute("DELETE FROM perp_taker WHERE interval IN ('5m','15m') AND ts < ?", (now_ts - 14 * 86400,))
-    con.execute("DELETE FROM open_interest WHERE symbol='BTC-USDT-SWAP-5M' AND ts < ?", (now_ts - 14 * 86400,))
+    con.execute("DELETE FROM open_interest WHERE symbol IN ('BTC-USDT-SWAP-5M','BTC-USDT-SWAP-1H') AND ts < ?", (now_ts - 14 * 86400,))
     con.execute("DELETE FROM minute_bars WHERE ts < ?", (now_ts - 48 * 3600,))
     con.execute("DELETE FROM funding WHERE ts < ?", (now_ts - 200 * 86400,))
     con.execute("DELETE FROM open_interest WHERE ts < ?", (now_ts - 180 * 86400,))

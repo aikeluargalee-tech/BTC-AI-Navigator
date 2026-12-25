@@ -303,11 +303,14 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     m_d1 = None
     m_h4 = None
     m_h1 = None
+    m_w1 = None
     m_vp = None
     m_vp7 = None
     m_vp24 = None
+    m_anchored_vps = []
     m_sr_zones = None
     m_vp_conf = []
+    m_zone_tests = []
 
     if d1:
         closes_1d = [b[4] for b in d1]
@@ -320,6 +323,32 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         adx1d = C.adx(d1, 14)
         rsi1d = C.rsi(closes_1d, 14)
         rv30, rv30_pct = C.realized_vol_percentile(closes_1d, 30, 365)
+        macd_1d = C.macd(closes_1d, 12, 26, 9)
+        rsi_1d_ser = C.rsi_series(closes_1d, 14)
+        divs_1d_rsi = C.detect_divergences(d1, rsi_1d_ser, 86400, osc_name="rsi14")
+        divs_1d_macd = C.detect_divergences(d1, macd_1d["hist_series"], 86400, osc_name="macd_hist") if macd_1d else []
+        divs_1d = sorted(divs_1d_rsi + divs_1d_macd, key=lambda d: d["confirm_ts"], reverse=True)[:4]
+        ath_dd = C.ath_drawdown(d1)
+
+        # T1: Synthesized closed Monday-UTC weekly bars -> 1W RSI, 1W MACD & divergences
+        w1_bars = SRZ.synthesize_weekly_bars(d1, now_ts=now_ts)
+        if w1_bars:
+            w1_closes = [b[4] for b in w1_bars]
+            w1_rsi_ser = C.rsi_series(w1_closes, 14)
+            w1_rsi = w1_rsi_ser[-1] if w1_rsi_ser else None
+            w1_macd = C.macd(w1_closes, 12, 26, 9)
+            w1_divs_rsi = C.detect_divergences(w1_bars, w1_rsi_ser, 604800, osc_name="rsi14", max_bars_back=60)
+            w1_divs_macd = C.detect_divergences(w1_bars, w1_macd["hist_series"], 604800, osc_name="macd_hist", max_bars_back=60) if w1_macd else []
+            w1_divs = sorted(w1_divs_rsi + w1_divs_macd, key=lambda d: d["confirm_ts"], reverse=True)[:4]
+            m_w1 = {
+                "bars_closed": len(w1_bars),
+                "last_open_ts": int(w1_bars[-1][0]),
+                "last_close": _num(w1_closes[-1], 2),
+                "rsi14": _num(w1_rsi, 1),
+                "macd": {k: w1_macd[k] for k in ("params", "bars_used", "macd", "signal", "histogram")} if w1_macd else None,
+                "divergences": w1_divs,
+                "warmup_note": "synthesized strictly from complete 7-day Monday-UTC blocks in stored 1D history",
+            }
 
         s1_lines.append(f"- Primary closed-bar venue: {d1_src[0]} {d1_src[1]} (stored: {len(d1)} 1D / {len(h4)} 4H / {len(h1)} 1H bars)")
         s1_lines.append(f"- Last closed 1D close: ${last_1d[4]:,.2f} · bar {dual(last_1d[0])}")
@@ -341,6 +370,27 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         if rv30 is not None:
             pct_s = f" ({rv30_pct:.1f}/100 of 1y)" if rv30_pct is not None else ""
             s1_lines.append(f"- Realised vol 30d (1D closes): {rv30:.1f}%{pct_s}")
+        mom_parts = []
+        if macd_1d:
+            mom_parts.append(f"1D MACD(12,26,9) {macd_1d['macd']:+,.1f} / sig {macd_1d['signal']:+,.1f} / hist {macd_1d['histogram']:+,.1f}")
+        if m_w1:
+            w_bits = []
+            if m_w1.get("rsi14") is not None:
+                w_bits.append(f"RSI14 {m_w1['rsi14']:.1f}")
+            if m_w1.get("macd"):
+                w_bits.append(f"MACD hist {m_w1['macd']['histogram']:+,.1f}")
+            if w_bits:
+                mom_parts.append(f"1W ({m_w1['bars_closed']}w): " + " · ".join(w_bits))
+            else:
+                mom_parts.append(f"1W ({m_w1['bars_closed']}w): insufficient warmup for RSI14/MACD")
+        if mom_parts:
+            s1_lines.append("- Momentum (DERIVED closed 1D/1W): " + " · ".join(mom_parts))
+        if ath_dd:
+            s1_lines.append(
+                f"- Stored-window drawdown ({ath_dd['window_bars']}d 1D bars): "
+                f"{ath_dd['drawdown_from_peak_high_pct']:+.2f}% vs peak ${ath_dd['peak_high_usd']:,.0f} ({ymd(ath_dd['peak_high_ts'])})"
+                f" · trough since peak ${ath_dd['trough_since_peak_usd']:,.0f} ({ymd(ath_dd['trough_since_peak_ts'])})"
+            )
 
         # 1D Volume vs 9D SMA
         v_last = last_1d[5]
@@ -401,6 +451,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "rsi14": _num(rsi1d, 1),
             "rv30_pct": _num(rv30, 1),
             "rv30_1y_percentile": _num(rv30_pct, 1),
+            "macd": {k: macd_1d[k] for k in ("params", "bars_used", "macd", "signal", "histogram")} if macd_1d else None,
+            "divergences": divs_1d,
+            "ath_drawdown_window": ath_dd,
             "volume_btc": _num(v_last, 2),
             "volume_sma9_btc": _num(v_sma9, 2),
             "volume_vs_sma9_pct": _num(v_vs_sma9, 1),
@@ -572,6 +625,22 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         if mig_parts:
             s1_lines.append("- POC Migration (24h rolling shift, DERIVED hourly-bin approx): " + " · ".join(mig_parts))
 
+        # T2: Event/Swing-Anchored Volume Profiles from confirmed 1D swing high/low exact 1H extrema
+        if av_hi_meta:
+            avp_hi = SRZ.build_anchored_vp(h1_closed, av_hi_meta["anchor_ts"], "swing_high_1d", f"confirmed 1D swing high ${av_hi_meta['pivot_price']:,.0f}")
+            if avp_hi:
+                m_anchored_vps.append(avp_hi)
+        if av_lo_meta:
+            avp_lo = SRZ.build_anchored_vp(h1_closed, av_lo_meta["anchor_ts"], "swing_low_1d", f"confirmed 1D swing low ${av_lo_meta['pivot_price']:,.0f}")
+            if avp_lo:
+                m_anchored_vps.append(avp_lo)
+        if m_anchored_vps:
+            avp_s = " · ".join(
+                f"{a['anchor_label']} ({a['bars']}h, {a['coverage_pct']:.0f}% cov): POC ${a['poc']:,.0f} / VA ${a['val']:,.0f}-${a['vah']:,.0f}"
+                for a in m_anchored_vps
+            )
+            s1_lines.append(f"- Anchored Volume Profiles (DERIVED hourly-bin approx): {avp_s}")
+
         # Spot-relative deduplicated S/R zones (1H/4H/1D/1W + derived VWAP/VP levels) + VP confluence
         ref_spot_sr = live_spot_ref or (h1_closed[-1][4] if h1_closed else (d1_closed[-1][4] if d1_closed else None))
         derived_sr = []
@@ -609,6 +678,10 @@ def build(con, extras=None, now_ts=None, pack_no=1):
                     for c in m_vp_conf[:4]
                 )
                 s1_lines.append(f"- VP <-> S/R Confluence (<= $100, hourly-bin approx): {top_cf}")
+            m_zone_tests = SRZ.build_priority_zone_tests(m_sr_zones, h1_closed, pre_bars=3, post_bars=6)
+            if m_zone_tests:
+                zt_s = " · ".join(f"{z['side']}:${z['lo']:,.0f}-${z['hi']:,.0f}({z['retest_outcome']},{len(z['candles'])}b)" for z in m_zone_tests)
+                s1_lines.append(f"- Priority Zone Test Evidence (closed 1H windows in JSON): {zt_s}")
 
     st1, ah1 = _section_status("structure", s1_stamp, bool(s1_lines), now_ts)
     sections_meta.append({"id": "structure", "title": "1 STRUCTURE · own closed UTC klines", "stamp": s1_stamp, "age_h": ah1, "status": st1})
@@ -621,11 +694,14 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "d1": m_d1,
         "h4": m_h4,
         "h1": m_h1,
+        "w1": m_w1,
         "volume_profile": m_vp,
         "volume_profile_7d": m_vp7,
         "volume_profile_24h": m_vp24,
+        "anchored_volume_profiles": m_anchored_vps,
         "sr_zones": m_sr_zones,
         "volume_profile_confluence": m_vp_conf,
+        "priority_zone_tests": m_zone_tests,
     }
 
     # ------------------------------------------------------------ 2. SPOT LIQUIDITY & ORDER FLOW
@@ -974,6 +1050,14 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         lg = der_ex.get("largest_expiry")
         lg_s = f" | largest overall: {lg[0]} ({lg[1]:.1f}d, {lg[2]:,d} contracts)" if lg and lg[1] is not None else ""
         s3_lines.append(f"- Upcoming Deribit option expiries (next 14D OI contracts): {up_s}{lg_s}")
+    if der_ex.get("per_expiry"):
+        pe_s = " · ".join(
+            f"{p['expiry']}({p['dte']:.1f}d): OI {p['total_oi_contracts']:,.0f}, P/C {p['put_call_oi_ratio']:.2f}, MP ${p['max_pain_usd']:,.0f}"
+            for p in der_ex["per_expiry"][:4]
+            if p.get("put_call_oi_ratio") is not None and p.get("max_pain_usd") is not None
+        )
+        if pe_s:
+            s3_lines.append(f"- Per-expiry Deribit summary (target vs largest kept separate): {pe_s}")
 
     # Liquidations (CoinGlass BTC-only all-venues + CMC market-wide estimate, separate from visible L2 book)
     if cg_ex.get("btc_liq_total_24h_usd") is not None and cg_ex["btc_liq_total_24h_usd"] > 0:
@@ -1093,6 +1177,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
                 if lg_raw and lg_raw[1] is not None
                 else None
             ),
+            "per_expiry": der_ex.get("per_expiry") or [],
         },
         "liquidations_estimated_cmc": {
             "scope": "all_crypto",
@@ -1262,8 +1347,19 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     kote_closed_stamps = [t for t in (ex_net_ts, whale_to_ex_ts, whale_ratio_ts, kote_nupl_ts, rp_2y_ts) if t]
     kote_daily_ts = min(kote_closed_stamps) if kote_closed_stamps else supply_profit_ts
 
+    # B2: 7-day closed-UTC exchange netflow series from stored Kote history
+    ex_net_rows = S.series(con, "onchain", "metric", "KoteExNetBtc", "value", limit=7)
+    ex_net_series_7d = [{"ts": int(t), "date": ymd(t), "netflow_btc": _num(v, 2)} for t, v in ex_net_rows]
+    ex_net_7d_sum = sum(v for _, v in ex_net_rows) if len(ex_net_rows) == 7 else None
+    ex_net_meta = {
+        "source": "kotecharts",
+        "sign_convention": "positive = net inflow to exchanges; negative = net outflow from exchanges",
+        "days_in_series": len(ex_net_series_7d),
+        "reserves_status": "UNAVAILABLE — exchange reserve totals and inflow/outflow split require paid tier",
+    }
     if ex_net_btc is not None:
-        s4_lines.append(f"- Exchange netflow (Kote Charts closed UTC, as of {ymd(ex_net_ts)}): {fmt_signed(ex_net_btc, 2, ' BTC')}")
+        s7_txt = f" · 7D sum {fmt_signed(ex_net_7d_sum, 2, ' BTC')}" if ex_net_7d_sum is not None else f" · 7D series {len(ex_net_series_7d)}/7d stored"
+        s4_lines.append(f"- Exchange netflow (Kote Charts closed UTC, as of {ymd(ex_net_ts)}): {fmt_signed(ex_net_btc, 2, ' BTC')}{s7_txt}")
         gaps_list = [g for g in gaps_list if g != "exchange_netflow"]
     else:
         s4_lines.append("- Exchange netflow: UNAVAILABLE — Kote Charts exchange-netflow missing or stale (>72h)")
@@ -1341,6 +1437,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "exchange_netflow": _num(ex_net_btc, 2),
         "exchange_netflow_source": "kote" if ex_net_btc is not None else None,
         "exchange_netflow_ts": ex_net_ts,
+        "exchange_netflow_series_7d": ex_net_series_7d,
+        "exchange_netflow_7d_sum_btc": _num(ex_net_7d_sum, 2),
+        "exchange_netflow_meta": ex_net_meta,
         "whale_to_exchange_btc": _num(whale_to_ex, 2),
         "exchange_whale_ratio": _num(whale_ratio, 4),
         "nupl": _num(kote_nupl, 4),
@@ -1499,6 +1598,50 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "ecb_dfr_ts": int(ecb_ts) if ecb_ts else None,
     }
 
+    # B4: FRED Fed target range & latest CPI/PCE inflation (YoY/MoM from stored monthly series; no consensus on free FRED)
+    def _fred_infl(sid):
+        rows = S.series(con, "macro", "series_id", sid, "value")
+        if not rows:
+            return None
+        ts_c, v_c = rows[-1]
+        mom = ((v_c / rows[-2][1]) - 1.0) * 100.0 if len(rows) >= 2 and rows[-2][1] else None
+        yoy = ((v_c / rows[-13][1]) - 1.0) * 100.0 if len(rows) >= 13 and rows[-13][1] else None
+        prior_yoy = ((rows[-2][1] / rows[-14][1]) - 1.0) * 100.0 if len(rows) >= 14 and rows[-14][1] else None
+        return {
+            "ts": int(ts_c),
+            "date": ymd(ts_c),
+            "index_value": _num(v_c, 3),
+            "mom_pct": _num(mom, 2),
+            "yoy_pct": _num(yoy, 2),
+            "prior_yoy_pct": _num(prior_yoy, 2),
+            "consensus": None,
+            "consensus_note": "UNAVAILABLE on free FRED API",
+        }
+
+    ft_l_ts, ft_l = _latest_fred("DFEDTARL")
+    ft_u_ts, ft_u = _latest_fred("DFEDTARU")
+    cpi_obj = _fred_infl("CPIAUCSL")
+    pce_obj = _fred_infl("PCEPI")
+    cpce_obj = _fred_infl("PCEPILFE")
+    m_policy_infl = {
+        "fed_target_lower_pct": _num(ft_l, 2),
+        "fed_target_upper_pct": _num(ft_u, 2),
+        "fed_target_ts": int(max(ft_l_ts or 0, ft_u_ts or 0)) or None,
+        "cpi_headline": cpi_obj,
+        "pce_headline": pce_obj,
+        "pce_core": cpce_obj,
+        "rate_expectations_note": "UNAVAILABLE — market-implied Fed funds probabilities require paid/CME feed",
+    }
+    pi_parts = []
+    if ft_l is not None and ft_u is not None:
+        pi_parts.append(f"Fed target {ft_l:.2f}-{ft_u:.2f}% ({ymd(max(ft_l_ts or 0, ft_u_ts or 0))})")
+    if cpi_obj and cpi_obj.get("yoy_pct") is not None:
+        pi_parts.append(f"CPI YoY {cpi_obj['yoy_pct']:.2f}% (prior {cpi_obj['prior_yoy_pct']:.2f}%, {cpi_obj['date']})" if cpi_obj.get("prior_yoy_pct") is not None else f"CPI YoY {cpi_obj['yoy_pct']:.2f}% ({cpi_obj['date']})")
+    if cpce_obj and cpce_obj.get("yoy_pct") is not None:
+        pi_parts.append(f"Core PCE YoY {cpce_obj['yoy_pct']:.2f}% ({cpce_obj['date']})")
+    if pi_parts:
+        s6_lines.append("- Fed Policy & Inflation (FRED published actuals, no consensus): " + " · ".join(pi_parts))
+
     # Derived 60D BTC-SPX correlation aligned by closed UTC date (exclude open/provisional SPX day)
     m_corr = None
     if spx_rows and d1:
@@ -1600,6 +1743,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "vix": m_vix,
         "spx": m_spx,
         "liquidity_and_credit": m_liq_credit,
+        "policy_and_inflation": m_policy_infl,
         "btc_spx_corr": m_corr,
         "usd_calendar": m_usd_cal,
         "catalyst_schedule": m_cat_sched,
@@ -1615,6 +1759,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     s7_lines = [
         "- Closed-bar convention: all kline-derived technicals, VWAP, Volume Profile, Spot CVD, and pivot highs/lows use CLOSED UTC bars only; live tickers, L2 books, DVOL, and Algoros SOPR reflect current-session snapshots.",
         "- Volume Profile approximation: DERIVED by spreading each closed 1H bar's volume uniformly across its high–low $100 bins with a single-bin greedy 70% Value Area (may differ slightly from exchange/1m profiles).",
+        "- RV30 & Valuation methods (B5): RV30 uses annualised sample stdev of 30 daily log returns (sqrt(365), %); percentile spans up to 365 rolling 1D windows; MVRV-Z uses Algoros own-node; Power-Law deviation uses Kote Charts closed UTC; drawdown scope equals stored 1D history only.",
         "- Order book vs liquidations: Section 2 L2 depth reflects visible resting exchange orders; Section 3 liquidation clusters are CoinMarketCap model ESTIMATES — never conflate them.",
         "- On-chain price vs venue spot: CoinMetrics daily series settles ~T-1 day; never treat CoinMetrics vs live spot as a venue premium.",
         "- On-chain ledger separation: CoinMetrics, Algoros, and Kote Charts (kotecharts.com, non-commercial attribution) are independent indexers with distinct cohort rules — never blend thresholds across vendors.",
@@ -1754,6 +1899,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     okx_oi5m = [(r[0], r[1], r[2]) for r in con.execute(
         "SELECT ts, oi_btc, oi_usd FROM open_interest WHERE venue='okx' AND symbol='BTC-USDT-SWAP-5M' ORDER BY ts ASC"
     ).fetchall()]
+    okx_oi1h = [(r[0], r[1], r[2]) for r in con.execute(
+        "SELECT ts, oi_btc, oi_usd FROM open_interest WHERE venue='okx' AND symbol='BTC-USDT-SWAP-1H' ORDER BY ts ASC"
+    ).fetchall()]
     b1m_ex = extras.get("binance-1m") or {}
     mc_ex = extras.get("market-conditions") or {}
     cg_global_obj = m_derivs.get("coinglass_btc_global")
@@ -1772,10 +1920,12 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         m_derivs["perp_cvd_btc"],
         cg_global_obj,
         now_ts,
+        okx_oi_1h=okx_oi1h,
     )
     m_market_conditions = {
         "usdt_peg": mc_ex.get("usdt_peg") or {"status": "UNAVAILABLE", "reason": "USDT/USD ticker not fetched", "venues": {}},
         "news_headlines": mc_ex.get("news_headlines") or [],
+        "news_sources_ok": mc_ex.get("news_sources_ok") or [],
         "news_note": mc_ex.get("news_note") or "public RSS not fetched; inactive local shock_flag does not prove zero news",
         "venue_spot_spread_pct": _num(spread_pct, 4),
         "venue_disruption_detected": bool(spread_pct is not None and spread_pct > 0.5),
