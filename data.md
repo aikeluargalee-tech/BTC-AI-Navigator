@@ -1,23 +1,24 @@
-# PACK 113 · built 2026-12-25 08:07:19 UTC / 2026-12-25 16:07:19 SGT · navigator v1.3 · PARTIAL
+# PACK 114 · built 2026-12-25 08:26:23 UTC / 2026-12-25 16:26:23 SGT · navigator v1.3 · PARTIAL
 
 ## SOURCES
-- structure 2026-12-25 07:00:00 UTC / 2026-12-25 15:00:00 SGT OK · spot_flow 2026-12-25 08:07:05 UTC / 2026-12-25 16:07:05 SGT OK · derivs 2026-12-25 08:07:06 UTC / 2026-12-25 16:07:06 SGT OK · onchain 2026-12-24 00:00:00 UTC / 2026-12-24 08:00:00 SGT OK · flows 2026-12-24 00:00:00 UTC / 2026-12-24 08:00:00 SGT OK · macro 2026-12-22 00:00:00 UTC / 2026-12-22 08:00:00 SGT OK · kote 2026-12-24 00:00:00 UTC / 2026-12-24 08:00:00 SGT OK
+- structure 2026-12-25 07:00:00 UTC / 2026-12-25 15:00:00 SGT OK · spot_flow 2026-12-25 08:26:09 UTC / 2026-12-25 16:26:09 SGT OK · derivs 2026-12-25 08:26:10 UTC / 2026-12-25 16:26:10 SGT OK · onchain 2026-12-24 00:00:00 UTC / 2026-12-24 08:00:00 SGT OK · flows 2026-12-24 00:00:00 UTC / 2026-12-24 08:00:00 SGT OK · macro 2026-12-22 00:00:00 UTC / 2026-12-22 08:00:00 SGT OK · kote 2026-12-24 00:00:00 UTC / 2026-12-24 08:00:00 SGT OK
 
 ## FLAGS
 - Every kline-derived indicator uses CLOSED UTC bars only (forming candles excluded); live spot tickers, L2 books, DVOL, and Algoros SOPR reflect current-session snapshots
 - Derived values say DERIVED; estimated liquidation figures say ESTIMATED and are strictly separate from visible L2 order books
 - SOPR suite uses Algoros single-ledger daily node; exchange netflow and Kote cycle/on-chain metrics use Kote Charts (independent closed-UTC-day ledger)
 - Gaps: none
+- Operating state: OBSERVATORY_ONLY (EAC=OBSERVATORY_ONLY) · CCAM coverage: 1H=NORMAL · 4H=ANOMALY_FLAGGED · 1D=ANOMALY_FLAGGED
 - Status reasons: CALENDAR_WEEKEND_ROLLOVER(macro)
 
 ## 24H DELTA · trajectory vs. prior stored pack
-- vs. stored pack 23.9h ago (2026-12-24 08:15:48 UTC / 2026-12-24 16:15:48 SGT): spot +4.24% · CB prem -13.0 → -8.3 bps · 24H Spot CVD -1,139 → +2,332 BTC · OKX funding +0.0029% → -0.0020% · OKX OI +1,531 BTC · DVOL +0.07 pts · wing skew -0.5 pts · L2 ±1% imb -3.1% → -0.0%
+- vs. stored pack 24.1h ago (2026-12-24 08:17:28 UTC / 2026-12-24 16:17:28 SGT): spot +3.77% · CB prem -10.7 → -7.7 bps · 24H Spot CVD -1,139 → +2,332 BTC · OKX funding +0.0028% → -0.0010% · OKX OI +1,623 BTC · DVOL -0.01 pts · wing skew +3.1 pts · L2 ±1% imb -4.6% → +3.6%
 
 ## 1 STRUCTURE · own closed UTC klines · 1D / 4H / 1H
 - Primary closed-bar venue: binance BTCUSDT (stored: 472 1D / 437 4H / 1298 1H bars)
 - Last closed 1D close: $49,212.94 · bar 2026-12-24 00:00:00 UTC / 2026-12-24 08:00:00 SGT
 - SMA50 / SMA200 / EMA21 (1D): $57,196.63 / $68,568.71 / $48,762.95
-- Distance to SMA200 / EMA21 (1D close): -28.23% / +0.92% · live spot: -27.11% / +2.50%
+- Distance to SMA200 / EMA21 (1D close): -28.23% / +0.92% · live spot: -27.40% / +2.08%
 - ATR14 (1D): $2,933.01 (5.96% of close) · ADX14 (1D): 37.8 · RSI14 (1D): 47.3
 - Realised vol 30d (1D closes): 89.8% (100.0/100 of 1y)
 - Momentum (DERIVED closed 1D/1W): 1D MACD(12,26,9) -2,762.3 / sig -3,829.2 / hist +1,066.9 · 1W (66w): RSI14 27.1 · MACD hist -3,536.3
@@ -26,8 +27,8 @@
 - Observed 1D swing pivots (2-bar closed fractal): highs [$51,100 (2026-12-09), $48,745 (2026-12-13), $47,478 (2026-12-19)] · lows [$45,649 (2026-12-11), $42,507 (2026-12-16), $44,468 (2026-12-21)]
 - 7-bar 1D fractal levels (L=3/R=3, 120d lookback): upper $51,100.24 (2026-12-09) · lower $42,507.00 (2026-12-16) · 45d structural floor $40,832.87 (2026-12-05)
 - Last closed 4H close: $49,836.98 (bar 2026-12-25 04:00:00 UTC / 2026-12-25 12:00:00 SGT) · ATR14 $1,021.17 · ADX14 35.4 · RSI14 66.8
-- Observed 4H range (20 closed bars): $44,640.09 – $50,261.71 · close pos 92% · live spot pos 95%
-- Observed 4H range (60 closed bars / 10d): $42,507.00 – $50,261.71 · close pos 95% · live spot pos 96%
+- Observed 4H range (20 closed bars): $44,640.09 – $50,261.71 · close pos 92% · live spot pos 91%
+- Observed 4H range (60 closed bars / 10d): $42,507.00 – $50,261.71 · close pos 95% · live spot pos 94%
 - Observed 4H swing pivots (last 60 closed bars): highs [$45,917, $49,588, $49,965] · lows [$46,148, $44,468, $46,133]
 - Last closed 1H close: $49,836.98 (bar 2026-12-25 07:00:00 UTC / 2026-12-25 15:00:00 SGT) · ATR14 $452.62
 - Rolling VWAP (DERIVED from closed 1H bars): 7D $46,794.61 (+6.50%) · 30D $49,264.45 (+1.16%)
@@ -39,47 +40,47 @@
 - Volume Profile 24H (DERIVED hourly-bin approx, 24/24h closed 1H, $100 bins, 70% VA): POC $49,450 · VAH $50,000 · VAL $48,500
 - POC Migration (24h rolling shift, DERIVED hourly-bin approx): 24H +$2,300 (+23 bins) · 7D +$1,900 (+19 bins) · 30D $0 (+0 bins)
 - Anchored Volume Profiles (DERIVED hourly-bin approx): swing_high_1d (144h, 100% cov): POC $47,150 / VA $44,700-$48,000 · swing_low_1d (84h, 100% cov): POC $47,150 / VA $46,600-$49,900
-- Spot-Relative S/R Zones (DERIVED closed 1h/4h/1d/1w, width $113): above [$50,262 (0.6%, 1src, untested), $51,100-$51,200 (2.2%, 2src, untested)] · inside [$49,965-$50,000 (0.0%, 3src, untested)] · below [$49,588 (0.8%, 2src, crossing), $49,450 (1.1%, 1src, untested)]
-- VP <-> S/R Confluence (<= $100, hourly-bin approx): VP24H VAH $50,000 (inside, overlap) · VP30D LVN $50,050 (inside, near) · VP24H POC $49,450 (below, overlap) · VP7D HVN $49,450 (below, overlap)
-- Priority Zone Test Evidence (closed 1H windows in JSON): above:$50,262-$50,262(untested,0b) · inside:$49,965-$50,000(untested,0b) · below:$49,588-$49,588(crossing,4b)
+- Spot-Relative S/R Zones (DERIVED closed 1h/4h/1d/1w, width $113): above [$49,965-$50,000 (0.4%, 3src, untested), $50,262 (1.0%, 1src, untested)] · inside [none] · below [$49,588 (0.4%, 2src, crossing), $49,450 (0.7%, 1src, untested)]
+- VP <-> S/R Confluence (<= $100, hourly-bin approx): VP24H VAH $50,000 (above, overlap) · VP30D LVN $50,050 (above, near) · VP24H POC $49,450 (below, overlap) · VP7D HVN $49,450 (below, overlap)
+- Priority Zone Test Evidence (closed 1H windows in JSON): above:$49,965-$50,000(untested,0b) · below:$49,588-$49,588(crossing,4b)
 
 ## 2 SPOT LIQUIDITY & ORDER FLOW · executed volume + live L2 books
-- Live spot venues (AGREE, spread 0.08% @ 2026-12-25 08:07:05 UTC / 2026-12-25 16:07:05 SGT): binance $49,980.00 · coinbase $49,938.32 · kraken $49,941.40 · okx $49,979.70
-- Coinbase premium (Coinbase USD vs binance USDT, live): -41.68 USD (-8.34 bps)
+- Live spot venues (AGREE, spread 0.08% @ 2026-12-25 08:26:09 UTC / 2026-12-25 16:26:09 SGT): binance $49,777.59 · coinbase $49,739.48 · kraken $49,738.20 · okx $49,775.90
+- Coinbase premium (Coinbase USD vs binance USDT, live): -38.11 USD (-7.66 bps)
 - Coinbase premium rolling (DERIVED continuous closed 1H klines): 24H avg -7.26 bps (24/24h closed 1H) · 7D avg -9.83 bps (167/168h closed 1H)
 - Executed Spot CVD (MEASURED Binance BTCUSDT closed UTC bars): 1H +371 BTC · 4H +679 BTC · 24H +2,332 BTC · 7D +1,370 BTC · 30D -4,046 BTC
 - Last closed 1D Spot Taker Buy Ratio (Binance): 52.37% (net +1,431 BTC on 2026-12-24)
-- Visible L2 Order-Book Depth (coinbase+okx+kraken+binance [okx:books-full] REST snapshot — visible resting book only): ±0.5%: bid 667 vs ask 695 BTC (imbalance -2.1%) | ±1.0%: bid 944 vs ask 944 BTC (imbalance -0.0%) | ±2.0%: bid 1,128 vs ask 1,295 BTC (imbalance -6.9%)
-- Largest visible resting levels within ±3%: bid $49,529 (59.3 BTC on coinbase) · ask $51,000 (98.9 BTC on binance)
+- Visible L2 Order-Book Depth (coinbase+okx+kraken+binance [okx:books-full] REST snapshot — visible resting book only): ±0.5%: bid 574 vs ask 566 BTC (imbalance +0.7%) | ±1.0%: bid 837 vs ask 778 BTC (imbalance +3.6%) | ±2.0%: bid 1,039 vs ask 1,125 BTC (imbalance -4.0%)
+- Largest visible resting levels within ±3%: bid $49,301 (56.4 BTC on coinbase) · ask $51,000 (122.3 BTC on binance)
 
 ## 3 DERIVATIVES & POSITIONING · OKX + Deribit + CMC + CoinGlass
-- Funding rate (8h): OKX -0.0020% forecast (ann -2.2%, last settled -0.0022%) · Deribit +0.0007% (ann +0.8%) · CoinGlass BTC-only avg +0.0035% (ann +3.8%) · CMC all-crypto avg (mcap >= $50M) +0.0037%
-- OKX funding percentile: 7.0/100 (270 settled 8h intervals = 90.0 days)
-- Perpetual Open Interest: OKX 33,908 BTC ($1.69B) · Deribit 14,080 BTC ($703.16M)
-- Global BTC Futures OI (CoinGlass all-venues): $38.51B (24H +1.95% · OI/MCap 1Y pctl 92.0 · Fut/Spot vol 11.10x)
-- Global 24H Venue Netflow (CoinGlass BTC): Spot +$497.9M · Futures +$346.1M · Taker Buy 50.2%
+- Funding rate (8h): OKX -0.0010% forecast (ann -1.1%, last settled -0.0022%) · Deribit +0.0011% (ann +1.2%) · CoinGlass BTC-only avg +0.0029% (ann +3.2%) · CMC all-crypto avg (mcap >= $50M) +0.0034%
+- OKX funding percentile: 13.0/100 (270 settled 8h intervals = 90.0 days)
+- Perpetual Open Interest: OKX 34,054 BTC ($1.69B) · Deribit 14,145 BTC ($703.67M)
+- Global BTC Futures OI (CoinGlass all-venues): $38.56B (24H +1.71% · OI/MCap 1Y pctl 93.0 · Fut/Spot vol 11.21x)
+- Global 24H Venue Netflow (CoinGlass BTC): Spot +$498.2M · Futures +$224.0M · Taker Buy 50.2%
 - OKX OI change (settled 4H marks): 4H +439 BTC (+1.30%) · 24H +1,536 BTC (+4.72%)
-- Perp basis: OKX perp vs OKX spot -0.054% (perp $49,953.40) · Deribit perp vs index +0.041%
+- Perp basis: OKX perp vs OKX spot -0.035% (perp $49,759.70) · Deribit perp vs index +0.042%
 - Perp CVD (MEASURED OKX BTC-USDT-SWAP closed 1H/1D bars): 1H +1,801 BTC · 4H +2,527 BTC · 24H +4,217 BTC · 7D +6,388 BTC · 30D -21,784 BTC
-- OKX top-trader L/S account ratio (4H): 1.32 (56.9% long accounts)
-- Deribit DVOL (30d implied vol [current-day snapshot @ 2026-12-25 08:07 UTC]): 63.01% (91.2/100 of 251d) · IV−RV30 spread (DVOL − RV30d) -26.74 vol pts
-- Deribit options (8JAN27 · 14.0 DTE, >=7 DTE target): ATM IV 57.7% · 25d approx skew (P $47,000 [OI 40] − C $54,000 [OI 1]): +6.3 vol pts · total option OI 301,972 contracts
+- OKX top-trader L/S account ratio (4H): 1.33 (57.0% long accounts)
+- Deribit DVOL (30d implied vol [current-day snapshot @ 2026-12-25 08:26 UTC]): 62.92% (91.2/100 of 251d) · IV−RV30 spread (DVOL − RV30d) -26.83 vol pts
+- Deribit options (8JAN27 · 14.0 DTE, >=7 DTE target): ATM IV 57.4% · 25d approx skew (P $46,000 [OI 158] − C $54,000 [OI 1]): +7.6 vol pts · total option OI 301,986 contracts
 - Deribit options positioning (DERIVED from live book summary): Put/Call OI ratio 0.771 · max pain $47,000 (8JAN27)
-- Upcoming Deribit option expiries (next 14D OI contracts): 26DEC26 (1.0d): 1,785 · 1JAN27 (7.0d): 14,060 · 8JAN27 (14.0d): 4,325 | largest overall: 26MAR27 (91.0d, 90,861 contracts)
-- Per-expiry Deribit summary (target vs largest kept separate): 26DEC26(1.0d): OI 1,785, P/C 0.59, MP $48,000 · 1JAN27(7.0d): OI 14,060, P/C 1.24, MP $46,000 · 8JAN27(14.0d): OI 4,325, P/C 0.46, MP $47,000 · 26MAR27(91.0d): OI 90,861, P/C 0.58, MP $55,000
-- BTC-Only Liquidations 24H (CoinGlass all-venues): $189.2M (longs $46.6M / 25% · shorts $142.6M)
-- All-Crypto Liquidations 24H (ESTIMATED CMC market-wide, NOT BTC-only): $369.6M (longs $109.2M / 30% · shorts $260.5M · 24H +127.1%)
-- Liquidation map key levels (ESTIMATED model, NOT order-book liquidity): 24H shorts cluster ~$50,196 · 24H longs cluster ~$48,112 · 7D magnet ~$40,918 · 42.7% above spot
+- Upcoming Deribit option expiries (next 14D OI contracts): 26DEC26 (1.0d): 1,797 · 1JAN27 (7.0d): 14,060 · 8JAN27 (14.0d): 4,325 | largest overall: 26MAR27 (91.0d, 90,861 contracts)
+- Per-expiry Deribit summary (target vs largest kept separate): 26DEC26(1.0d): OI 1,797, P/C 0.60, MP $48,000 · 1JAN27(7.0d): OI 14,060, P/C 1.24, MP $46,000 · 8JAN27(14.0d): OI 4,325, P/C 0.46, MP $47,000 · 26MAR27(91.0d): OI 90,861, P/C 0.58, MP $55,000
+- BTC-Only Liquidations 24H (CoinGlass all-venues): $183.1M (longs $46.6M / 25% · shorts $136.4M)
+- All-Crypto Liquidations 24H (ESTIMATED CMC market-wide, NOT BTC-only): $360.1M (longs $109.4M / 30% · shorts $250.7M · 24H +108.7%)
+- Liquidation map key levels (ESTIMATED model, NOT order-book liquidity): 24H shorts cluster ~$50,116 · 24H longs cluster ~$47,684 · 7D magnet ~$40,918 · 43.7% above spot
 
 ## 4 ON-CHAIN & VALUATION · CoinMetrics + Algoros + Kote
 - Price (CoinMetrics 1D, as of 2026-12-24): $49,214.60 · 30d -17.7%
 - MVRV (CoinMetrics, as of 2026-12-24): 0.995 · 30d -11.6%
 - Realised price: $49,447.73 (DERIVED: 2026-12-24 CoinMetrics close $49,214.60 / MVRV 0.9953 — realised cap itself is not in free tier)
-- Live spot / derived realised: 1.01x (+1.08%) (vs 2026-12-24 derived realised $49,447.73)
+- Live spot / derived realised: 1.01x (+0.67%) (vs 2026-12-24 derived realised $49,447.73)
 - Active addresses: 629,916 · 30d -7.4%
 - Issuance to miners (USD): $19.2M · 30d -27.5%
 - SOPR suite (Algoros own-node current-day snapshot, single ledger, as of 2026-12-25 07:33 UTC): SOPR 0.990 · aSOPR 0.976 · STH-SOPR 1.002 · LTH-SOPR 0.618
-- STH Cost Basis / Realized Price (Algoros current-day snapshot, as of 2026-12-25 07:33 UTC): $57,110 (live spot -12.5% vs basis)
+- STH Cost Basis / Realized Price (Algoros current-day snapshot, as of 2026-12-25 07:33 UTC): $57,110 (live spot -12.8% vs basis)
 - MVRV Z-Score (Algoros current-day snapshot, as of 2026-12-25 07:33 UTC): -0.01
 - Exchange netflow (Kote Charts closed UTC, as of 2026-12-24): -13,409.67 BTC · 7D sum -138,112.68 BTC
 - Exchange whale flow (Kote Charts closed UTC): Whale→Exchange 18,290.51 BTC (2026-12-24) · Whale Ratio 0.265 (2026-12-24)
@@ -100,7 +101,7 @@
 - Fed Policy & Inflation (FRED published actuals, no consensus): Fed target 4.00-4.25% (2026-12-24) · CPI YoY 3.73% (prior 4.08%, 2026-11-01) · Core PCE YoY 3.41% (2026-11-01)
 - BTC–SPX correlation (60d closed daily returns, DERIVED): +0.50
 - USD Macro Calendar (ForexFactory, WEEKEND_ROLLOVER): ending week complete; ForexFactory nextweek feed unavailable (404)
-- Catalyst schedule (curated local Tier 1/2, shock=OFF): US Non-Farm Payrolls (Dec 2026) (T1, 2027-01-08, +341.4h) · US CPI (Dec 2026) (T1, 2027-01-13, +461.4h) · FOMC Rate Decision (T1, 2027-01-27, +802.9h)
+- Catalyst schedule (curated local Tier 1/2, shock=OFF): US Non-Farm Payrolls (Dec 2026) (T1, 2027-01-08, +341.1h) · US CPI (Dec 2026) (T1, 2027-01-13, +461.1h) · FOMC Rate Decision (T1, 2027-01-27, +802.6h)
 - Crypto Fear & Greed Index (Alternative.me daily, as of 2026-12-25): 15/100 (Extreme Fear)
 - Power-Law Cycle & BTC/Gold Z52: Power-Law Gap -63.92% (Kote Charts, 2026-12-24) · BTC/Gold Z52 -1.25 (Kote Charts, 2026-12-24)
 
@@ -114,14 +115,14 @@
 - Macro dates: Yahoo Finance reflects latest/current US market session (provisional while market is open); FRED DFII10 (real yield) carries FRED's natural 1-2 business-day publication lag.
 
 ## 8 NETWORK & PLUMBING · mempool.space + blockstream.info
-- Priority fees (mempool.space, sat/vB): fast 3 · 30m 1 · 1h 1 · economy 1 · min 1
-- Mempool backlog (mempool.space): 88,995 txs · 37.19 vMB · total fees 0.0808 BTC
-- Mining & difficulty (mempool.space): hashrate 840.4 EH/s (30d -22.28%) · epoch 87.1% · est retarget -6.40% · 260 blocks left · avg block 641s
-- Tip canary (L13, mempool.space vs blockstream.info): 981532 vs 981532 · MATCH
+- Priority fees (mempool.space, sat/vB): fast 2 · 30m 1 · 1h 1 · economy 1 · min 1
+- Mempool backlog (mempool.space): 88,419 txs · 37.15 vMB · total fees 0.0677 BTC
+- Mining & difficulty (mempool.space): hashrate 838.1 EH/s (30d -22.28%) · epoch 87.2% · est retarget -6.44% · 259 blocks left · avg block 642s
+- Tip canary (L13, mempool.space vs blockstream.info): 981533 vs 981533 · MATCH
 
 ## 9 INTRADAY RISK, CCAM/EAC & MARKET CONDITIONS · F1–F11
-- Rolling 24H Binance BTCUSDT (rolling_24h_live_ticker): $47,873.17 – $50,261.71 (chg +4.22% · vol 32,917.5 BTC)
-- Matched Window Summary (Binance spot / OKX perp): 15m: px +0.62% / sCVD +325 / pCVD +2,067 | 1h: px +0.19% / sCVD +371 / pCVD +1,801 | 4h: px +0.94% / sCVD +679 / pCVD +2,527 | 24h: px +4.22% / sCVD +2,332 / pCVD +4,217
-- Candle-Close Anomaly Monitor (CCAM 6m/24m/144m): 1H=NORMAL · 4H=ANOMALY_FLAGGED · 1D=UNASSESSED · EAC=OBSERVATORY_ONLY
-- USDT/USD Peg Canary (OK): coinbase $0.99937 (-6.3 bps) · kraken $0.99939 (-6.1 bps)
+- Rolling 24H Binance BTCUSDT (rolling_24h_live_ticker): $47,967.03 – $50,261.71 (chg +3.45% · vol 32,974.6 BTC)
+- Matched Window Summary (Binance spot / OKX perp): 15m: px -0.22% / sCVD -153 / pCVD -529 | 1h: px +0.19% / sCVD +371 / pCVD +1,801 | 4h: px +0.94% / sCVD +679 / pCVD +2,527 | 24h: px +4.22% / sCVD +2,332 / pCVD +4,217
+- Candle-Close Anomaly Monitor (CCAM 6m/24m/144m): 1H=NORMAL · 4H=ANOMALY_FLAGGED · 1D=ANOMALY_FLAGGED · EAC=OBSERVATORY_ONLY
+- USDT/USD Peg Canary (OK): coinbase $0.99934 (-6.6 bps) · kraken $0.99939 (-6.1 bps)
 - Latest RSS Headlines (event time unknown; pub time in JSON): [Cointelegraph] Here’s what happened in crypto today | [Cointelegraph] 6 of the biggest crypto security questions this year
