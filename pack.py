@@ -13,6 +13,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import compute as C
+import sr_zones as SRZ
 import store as S
 
 PACK_VERSION = "navigator v1.3"
@@ -124,17 +125,18 @@ def _num(v, dp=None):
     return round(fv, dp) if dp is not None else fv
 
 
-def _vp_bundle(vp):
+def _vp_bundle(vp, label=None, coverage=None, poc_migration=None):
     """Format a Volume Profile result into (metrics_dict, markdown_lines)."""
     if not vp:
         return None, []
     n_days = round(vp["bars"] / 24.0)
+    lbl = label or f"{n_days}D"
     hvn_s = ", ".join(f"${x:,.0f}" for x in vp.get("hvns") or []) or "none"
     lvn_s = ", ".join(f"${x:,.0f}" for x in vp.get("lvns") or []) or "none"
     lines = [
-        f"- Volume Profile {n_days}D (DERIVED from {vp['bars']} closed 1H bars, $100 bins, 70% VA): "
+        f"- Volume Profile {lbl} (DERIVED from {vp['bars']} closed 1H bars, $100 bins, 70% VA; hourly-bin approx): "
         f"POC ${vp['poc']:,.0f} · VAH ${vp['vah']:,.0f} · VAL ${vp['val']:,.0f}",
-        f"- Volume Profile {n_days}D interior nodes (DERIVED, $100 bins): HVN [{hvn_s}] · LVN [{lvn_s}]",
+        f"- Volume Profile {lbl} interior nodes (DERIVED, $100 bins): HVN [{hvn_s}] · LVN [{lvn_s}]",
     ]
     meta = {
         "days": n_days,
@@ -142,12 +144,18 @@ def _vp_bundle(vp):
         "bin_size_usd": 100.0,
         "va_pct": 0.70,
         "method": "uniform_bar_spread_1h_greedy_70va_100usd_bins",
+        "approximation_note": SRZ.APPROX_NOTE,
         "poc": _num(vp["poc"], 2),
         "vah": _num(vp["vah"], 2),
         "val": _num(vp["val"], 2),
         "hvns": [_num(x, 2) for x in (vp.get("hvns") or [])],
         "lvns": [_num(x, 2) for x in (vp.get("lvns") or [])],
         "bins": [{"p": _num(b["p"], 2), "v": _num(b["v"], 2)} for b in (vp.get("bins") or [])],
+        "input_btc": _num(vp.get("input_btc"), 6),
+        "allocated_btc": _num(vp.get("allocated_btc"), 6),
+        "volume_conservation_ok": bool(vp.get("volume_conservation_ok", True)),
+        "coverage": coverage,
+        "poc_migration": poc_migration,
     }
     return meta, lines
 
@@ -296,6 +304,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     m_h1 = None
     m_vp = None
     m_vp7 = None
+    m_vp24 = None
+    m_sr_zones = None
+    m_vp_conf = []
 
     if d1:
         closes_1d = [b[4] for b in d1]
@@ -350,8 +361,17 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         def _piv7(p):
             return {"ts": int(p[0]), "date": ymd(p[0]), "price": _num(p[1], 2)} if p else None
         lower_status = None
+        upper_status = None
+        upper_above_live = None
         if sl7:
-            up_s = f"${sl7['upper_level'][1]:,.2f} ({ymd(sl7['upper_level'][0])})" if sl7["upper_level"] else "NONE"
+            if sl7["upper_level"]:
+                up_s = f"${sl7['upper_level'][1]:,.2f} ({ymd(sl7['upper_level'][0])})"
+                upper_status = "OK"
+                upper_above_live = bool(live_spot_ref is not None and sl7["upper_level"][1] > live_spot_ref)
+            else:
+                up_s = "NONE_ABOVE_CLOSE"
+                upper_status = "NONE_ABOVE_CLOSE"
+                upper_above_live = None
             if sl7["lower_level"]:
                 lo_s = f"${sl7['lower_level'][1]:,.2f} ({ymd(sl7['lower_level'][0])})"
                 lower_status = "OK"
@@ -391,6 +411,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
                 {
                     "method": "7-bar closed 1D fractal (L=3, R=3, 120d lookback)",
                     "upper_level": _piv7(sl7["upper_level"]),
+                    "upper_level_status": upper_status,
+                    "upper_is_above_live_spot": upper_above_live,
                     "lower_level": _piv7(sl7["lower_level"]),
                     "lower_level_status": lower_status,
                     "structural_floor": _piv7(sl7["structural_floor"]),
@@ -513,15 +535,79 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "anchored_vwap_swing_low": av_lo_meta,
         }
 
-        # Derived 30D + 7D Volume Profiles (POC / VAH / VAL + HVN / LVN + histogram bins) from closed 1H bars
-        vp = C.volume_profile(h1[-720:], bin_size=100.0, va_pct=0.70) if len(h1) >= 168 else None
-        m_vp, vp_lines = _vp_bundle(vp)
+        # Derived 30D + 7D + 24H Volume Profiles (POC / VAH / VAL + HVN / LVN + bins + POC migration) from contiguous closed 1H bars
+        h1_closed = [b for b in h1 if int(b[0]) + 3600 <= now_ts]
+        d1_closed = [b for b in d1 if int(b[0]) + 86400 <= now_ts]
+        h4_closed = [b for b in h4 if int(b[0]) + 14400 <= now_ts]
+
+        win30_n = min(720, len(h1_closed))
+        win30, cov30 = C.contiguous_window(h1_closed, win30_n, 3600, end_ts=now_ts) if win30_n >= 168 else ([], {"status": "short", "expected": 720, "usable": len(h1_closed)})
+        vp = C.volume_profile(win30, bin_size=100.0, va_pct=0.70) if cov30.get("status") == "complete" else None
+        mig30 = SRZ.compute_poc_migration(h1_closed, win30_n, now_ts, current_poc=vp["poc"]) if vp else None
+        m_vp, vp_lines = _vp_bundle(vp, label=f"{round(vp['bars'] / 24.0)}D" if vp else "30D", coverage=cov30, poc_migration=mig30)
         s1_lines.extend(vp_lines)
 
-        vp7 = C.volume_profile(h1[-168:], bin_size=100.0, va_pct=0.70) if len(h1) >= 168 else None
-        m_vp7, vp7_lines = _vp_bundle(vp7)
+        win7, cov7 = C.contiguous_window(h1_closed, 168, 3600, end_ts=now_ts) if len(h1_closed) >= 168 else ([], {"status": "short", "expected": 168, "usable": len(h1_closed)})
+        vp7 = C.volume_profile(win7, bin_size=100.0, va_pct=0.70) if cov7.get("status") == "complete" else None
+        mig7 = SRZ.compute_poc_migration(h1_closed, 168, now_ts, current_poc=vp7["poc"]) if vp7 else None
+        m_vp7, vp7_lines = _vp_bundle(vp7, label="7D", coverage=cov7, poc_migration=mig7)
         if m_vp7 and (not m_vp or m_vp["bars"] != m_vp7["bars"]):
             s1_lines.extend(vp7_lines)
+
+        win24, cov24 = C.contiguous_window(h1_closed, 24, 3600, end_ts=now_ts) if len(h1_closed) >= 24 else ([], {"status": "short", "expected": 24, "usable": len(h1_closed)})
+        vp24 = C.volume_profile(win24, bin_size=100.0, va_pct=0.70) if cov24.get("status") == "complete" else None
+        mig24 = SRZ.compute_poc_migration(h1_closed, 24, now_ts, current_poc=vp24["poc"]) if vp24 else None
+        m_vp24, _ = _vp_bundle(vp24, label="24H", coverage=cov24, poc_migration=mig24)
+        if m_vp24:
+            s1_lines.append(
+                f"- Volume Profile 24H (DERIVED hourly-bin approx, {cov24['usable']}/24h closed 1H, $100 bins, 70% VA): "
+                f"POC ${m_vp24['poc']:,.0f} · VAH ${m_vp24['vah']:,.0f} · VAL ${m_vp24['val']:,.0f}"
+            )
+        # Compact POC migration summary (24h rolling shift)
+        mig_parts = []
+        for lbl, mp in (("24H", mig24), ("7D", mig7), ("30D", mig30)):
+            if mp and mp.get("24h_delta_usd") is not None:
+                mig_parts.append(f"{lbl} {fmt_signed_usd(mp['24h_delta_usd'], 0)} ({mp['24h_bins']:+d} bins)")
+        if mig_parts:
+            s1_lines.append("- POC Migration (24h rolling shift, DERIVED hourly-bin approx): " + " · ".join(mig_parts))
+
+        # Spot-relative deduplicated S/R zones (1H/4H/1D/1W + derived VWAP/VP levels) + VP confluence
+        ref_spot_sr = live_spot_ref or (h1_closed[-1][4] if h1_closed else (d1_closed[-1][4] if d1_closed else None))
+        derived_sr = []
+        h1_end_ts = int(h1_closed[-1][0]) + 3600 if h1_closed else now_ts
+        if vw7 is not None:
+            derived_sr.append({"frame": "1h", "method": "vwap_7d", "price": vw7, "origin_ts": h1_end_ts - 168 * 3600, "ready_ts": h1_end_ts})
+        if vw30 is not None:
+            derived_sr.append({"frame": "1h", "method": "vwap_30d", "price": vw30, "origin_ts": h1_end_ts - min(720, len(h1_closed)) * 3600, "ready_ts": h1_end_ts})
+        if av_hi_meta:
+            derived_sr.append({"frame": "1h", "method": "avwap_swing_high", "price": av_hi_meta["vwap"], "origin_ts": av_hi_meta["anchor_ts"], "ready_ts": h1_end_ts})
+        if av_lo_meta:
+            derived_sr.append({"frame": "1h", "method": "avwap_swing_low", "price": av_lo_meta["vwap"], "origin_ts": av_lo_meta["anchor_ts"], "ready_ts": h1_end_ts})
+        for tag, mv in (("vp24h", m_vp24), ("vp7d", m_vp7), ("vp30d", m_vp)):
+            if mv:
+                for k in ("poc", "vah", "val"):
+                    if mv.get(k) is not None:
+                        derived_sr.append({"frame": "1h", "method": f"{tag}_{k}", "price": mv[k], "origin_ts": h1_end_ts - mv["bars"] * 3600, "ready_ts": h1_end_ts})
+
+        m_sr_zones = SRZ.build_sr_zones(h1_closed, h4_closed, d1_closed, ref_spot_sr, derived_levels=derived_sr, atr14_1h=atr1h, now_ts=now_ts)
+        if m_sr_zones:
+            def _fmt_z(z):
+                rng = f"${z['lo']:,.0f}" if z["lo"] == z["hi"] else f"${z['lo']:,.0f}-${z['hi']:,.0f}"
+                return f"{rng} ({z['distance_pct']:.1f}%, {z['source_count']}src, {z['interaction']['latest_state']})"
+            ab_s = ", ".join(_fmt_z(z) for z in m_sr_zones["above"][:2]) or "none"
+            in_s = ", ".join(_fmt_z(z) for z in m_sr_zones["inside"][:1]) or "none"
+            be_s = ", ".join(_fmt_z(z) for z in m_sr_zones["below"][:2]) or "none"
+            s1_lines.append(
+                f"- Spot-Relative S/R Zones (DERIVED closed {'/'.join(m_sr_zones['frames_included'])}, width ${m_sr_zones['cluster_width_usd']:,.0f}): "
+                f"above [{ab_s}] · inside [{in_s}] · below [{be_s}]"
+            )
+            m_vp_conf = SRZ.compute_vp_confluence({"vp24h": m_vp24, "vp7d": m_vp7, "vp30d": m_vp}, m_sr_zones, ref_spot_sr, near_usd=100.0)
+            if m_vp_conf:
+                top_cf = " · ".join(
+                    f"{c['profile'].upper()} {c['band']} ${c['price']:,.0f} ({c['zone_side']}, {c['relation']})"
+                    for c in m_vp_conf[:4]
+                )
+                s1_lines.append(f"- VP <-> S/R Confluence (<= $100, hourly-bin approx): {top_cf}")
 
     st1, ah1 = _section_status("structure", s1_stamp, bool(s1_lines), now_ts)
     sections_meta.append({"id": "structure", "title": "1 STRUCTURE · own closed UTC klines", "stamp": s1_stamp, "age_h": ah1, "status": st1})
@@ -536,6 +622,9 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "h1": m_h1,
         "volume_profile": m_vp,
         "volume_profile_7d": m_vp7,
+        "volume_profile_24h": m_vp24,
+        "sr_zones": m_sr_zones,
+        "volume_profile_confluence": m_vp_conf,
     }
 
     # ------------------------------------------------------------ 2. SPOT LIQUIDITY & ORDER FLOW
@@ -612,15 +701,20 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     else:
         s2_lines.append("- Live spot venues: UNAVAILABLE — live ticker fetch did not return prices")
 
-    # Executed Spot CVD & Taker Buy Ratio from Binance Vision closed klines
+    # Executed Spot CVD & Taker Buy Ratio from strictly contiguous Binance Vision closed klines
     b_d1 = S.get_klines(con, "binance", "BTCUSDT", "1Dutc")
     b_h1_closed = [b for b in b_h1 if int(b[0]) + 3600 <= now_ts]
     b_d1_closed = [b for b in b_d1 if int(b[0]) + 86400 <= now_ts]
-    cvd_1h = C.spot_cvd(b_h1_closed, 1)
-    cvd_4h = C.spot_cvd(b_h1_closed, 4)
-    cvd_24h = C.spot_cvd(b_h1_closed, 24)
-    cvd_7d = C.spot_cvd(b_h1_closed, 168)
-    cvd_30d = C.spot_cvd(b_d1_closed, 30)
+    w_s1h, _ = C.contiguous_window(b_h1_closed, 1, 3600, end_ts=now_ts)
+    w_s4h, _ = C.contiguous_window(b_h1_closed, 4, 3600, end_ts=now_ts)
+    w_s24h, _ = C.contiguous_window(b_h1_closed, 24, 3600, end_ts=now_ts)
+    w_s7d, _ = C.contiguous_window(b_h1_closed, 168, 3600, end_ts=now_ts)
+    w_s30d, _ = C.contiguous_window(b_d1_closed, 30, 86400, end_ts=now_ts)
+    cvd_1h = C.spot_cvd(w_s1h, 1) if w_s1h else None
+    cvd_4h = C.spot_cvd(w_s4h, 4) if w_s4h else None
+    cvd_24h = C.spot_cvd(w_s24h, 24) if w_s24h else None
+    cvd_7d = C.spot_cvd(w_s7d, 168) if w_s7d else None
+    cvd_30d = C.spot_cvd(w_s30d, 30) if w_s30d else None
     tbr = net_1d = None
     if any(x is not None for x in (cvd_1h, cvd_4h, cvd_24h, cvd_7d, cvd_30d)):
         s2_stamp = max(s2_stamp, (b_h1_closed[-1][0] if b_h1_closed else 0))
@@ -652,13 +746,21 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         m_bands = {}
         for pct in (0.5, 1.0, 2.0):
             bd = bands[pct]
-            b_parts.append(
-                f"±{pct:.1f}%: bid {bd['bid_btc']:,.0f} vs ask {bd['ask_btc']:,.0f} BTC (imbalance {fmt_signed(bd['imb_pct'], 1, '%')})"
-            )
+            cov_v = bd.get("covered_venues")
+            uncov_v = bd.get("uncovered_venues") or []
+            if bd.get("bid_btc") is not None and bd.get("ask_btc") is not None and bd.get("imb_pct") is not None:
+                b_parts.append(
+                    f"±{pct:.1f}%: bid {bd['bid_btc']:,.0f} vs ask {bd['ask_btc']:,.0f} BTC (imbalance {fmt_signed(bd['imb_pct'], 1, '%')})"
+                )
+            else:
+                b_parts.append(f"±{pct:.1f}%: UNAVAILABLE — venue book depth short of band edge")
             m_bands[f"{pct:.1f}"] = {
-                "bid_btc": _num(bd["bid_btc"], 3),
-                "ask_btc": _num(bd["ask_btc"], 3),
-                "imb_pct": _num(bd["imb_pct"], 2),
+                "bid_btc": _num(bd.get("bid_btc"), 3),
+                "ask_btc": _num(bd.get("ask_btc"), 3),
+                "imb_pct": _num(bd.get("imb_pct"), 2),
+                "covered_venues": list(cov_v) if cov_v is not None else list(books_ex.get("venues") or []),
+                "uncovered_venues": list(uncov_v),
+                "coverage": bd.get("per_venue_coverage"),
             }
         ep_used = books_ex.get("okx_endpoint_used")
         ep_s = f" [okx:{ep_used}]" if ep_used else ""
@@ -718,11 +820,14 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     cg_ex = extras.get("coinglass-btc") or {}
     s3_stamp = max(okx_ex.get("ts") or 0, der_ex.get("ts") or 0, cmc_ex.get("ts") or 0)
 
-    # Multi-venue funding
+    # Multi-venue funding (explicitly noting forecast vs settled on OKX)
     f_parts = []
     if okx_ex.get("funding_pct") is not None:
         fr = okx_ex["funding_pct"]
-        f_parts.append(f"OKX {fmt_signed(fr, 4, '%')} (ann {fmt_signed(fr * 3 * 365, 1, '%')})")
+        stl_note = ""
+        if okx_ex.get("funding_last_settled_8h_pct") is not None:
+            stl_note = f", last settled {fmt_signed(okx_ex['funding_last_settled_8h_pct'], 4, '%')}"
+        f_parts.append(f"OKX {fmt_signed(fr, 4, '%')} forecast (ann {fmt_signed(fr * 3 * 365, 1, '%')}{stl_note})")
     if der_ex.get("perp_funding_8h_pct") is not None:
         dfr = der_ex["perp_funding_8h_pct"]
         f_parts.append(f"Deribit {fmt_signed(dfr, 4, '%')} (ann {fmt_signed(dfr * 3 * 365, 1, '%')})")
@@ -797,14 +902,19 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     if b_parts:
         s3_lines.append("- Perp basis: " + " · ".join(b_parts))
 
-    # Perp CVD (OKX strictly closed 1H and 1D bars, BTC)
-    pt_1h_rows = [r for r in S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "1H") if r[0] + 3600 <= now_ts]
-    pt_rows = [r for r in S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "1D") if r[0] + 86400 <= now_ts]
-    p1h = sum(b - s for _, s, b in pt_1h_rows[-1:]) if len(pt_1h_rows) >= 1 else None
-    p4h = sum(b - s for _, s, b in pt_1h_rows[-4:]) if len(pt_1h_rows) >= 4 else None
-    p24h = sum(b - s for _, s, b in pt_1h_rows[-24:]) if len(pt_1h_rows) >= 24 else None
-    p7 = sum(b - s for _, s, b in pt_rows[-7:]) if len(pt_rows) >= 7 else None
-    p30 = sum(b - s for _, s, b in pt_rows[-30:]) if len(pt_rows) >= 30 else None
+    # Perp CVD (OKX strictly closed, contiguous 1H and 1D bars, BTC)
+    pt_1h_raw = [r for r in S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "1H") if r[0] + 3600 <= now_ts]
+    pt_1d_raw = [r for r in S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "1D") if r[0] + 86400 <= now_ts]
+    w_p1h, _ = C.contiguous_window(pt_1h_raw, 1, 3600, end_ts=now_ts)
+    w_p4h, _ = C.contiguous_window(pt_1h_raw, 4, 3600, end_ts=now_ts)
+    w_p24h, _ = C.contiguous_window(pt_1h_raw, 24, 3600, end_ts=now_ts)
+    w_p7d, _ = C.contiguous_window(pt_1d_raw, 7, 86400, end_ts=now_ts)
+    w_p30d, _ = C.contiguous_window(pt_1d_raw, 30, 86400, end_ts=now_ts)
+    p1h = sum(b - s for _, s, b in w_p1h) if w_p1h else None
+    p4h = sum(b - s for _, s, b in w_p4h) if w_p4h else None
+    p24h = sum(b - s for _, s, b in w_p24h) if w_p24h else None
+    p7 = sum(b - s for _, s, b in w_p7d) if w_p7d else None
+    p30 = sum(b - s for _, s, b in w_p30d) if w_p30d else None
     p_parts = []
     if p1h is not None:
         p_parts.append(f"1H {fmt_signed(p1h, 0, ' BTC')}")
@@ -909,6 +1019,12 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         },
         "okx_funding_percentile_90d": _num(pct_f, 1),
         "okx_funding_samples": len(okx_f_hist),
+        "okx_funding_forecast_8h_pct": _num(okx_ex.get("funding_forecast_8h_pct"), 6),
+        "okx_funding_interval_verified": okx_ex.get("funding_interval_verified"),
+        "okx_funding_last_settled_8h_pct": _num(okx_ex.get("funding_last_settled_8h_pct"), 6),
+        "okx_funding_last_settled_ts": int(okx_ex["funding_last_settled_ts"]) if okx_ex.get("funding_last_settled_ts") else None,
+        "okx_funding_settled_consecutive_n": okx_ex.get("funding_settled_consecutive_n"),
+        "okx_funding_settled_conflicts": okx_ex.get("funding_settled_conflicts"),
         "open_interest": {
             "okx_btc": _num(okx_ex.get("oi_btc"), 3),
             "okx_usd": _num(okx_ex.get("oi_usd"), 2),
@@ -1606,10 +1722,48 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "need >=18h for 24H pack delta (accumulates automatically on hourly runs)"
         )
 
-    # ------------------------------------------------------------ HEADER & META
-    core_complete = all(s["status"] == "OK" for s in sections_meta)
+    # ------------------------------------------------------------ HEADER & META (honest spoke-vs-hub rollup)
+    _GAP_OWNER = {
+        "sopr": "onchain",
+        "sth_sopr": "onchain",
+        "asopr": "onchain",
+        "lth_sopr": "onchain",
+        "sth_realized_price": "onchain",
+        "mvrv_z_score": "onchain",
+        "exchange_netflow": "onchain",
+        "whale_to_exchange_btc": "onchain",
+        "exchange_whale_ratio": "onchain",
+        "nupl": "onchain",
+        "supply_in_profit_pct": "onchain",
+        "rp_2y_usd": "onchain",
+        "power_law_gap_pct": "macro",
+        "btc_gold_z52": "macro",
+    }
+    for s in sections_meta:
+        sid = s["id"]
+        tol = float(TOLERANCE_H.get(sid, 24.0))
+        sec_gaps = [g for g in gaps_list if _GAP_OWNER.get(g) == sid]
+        coll_st = s["status"]
+        s["max_age_h"] = tol
+        s["expires_ts"] = int(s["stamp"] + tol * 3600) if s.get("stamp") else None
+        s["collection_status"] = coll_st
+        s["section_gaps"] = sec_gaps
+        s["gap_count"] = len(sec_gaps)
+        if coll_st == "OK" and sec_gaps:
+            s["completeness_status"] = "INCOMPLETE"
+            s["status"] = "DEGRADED"
+        else:
+            s["completeness_status"] = "COMPLETE" if coll_st == "OK" else "INCOMPLETE"
+
+    core_complete = all(s["collection_status"] == "OK" for s in sections_meta)
     cal_ok = (m_usd_cal or {}).get("status") in ("OK", "CARRIED")
     full_complete = core_complete and (not gaps_list) and cal_ok
+    if all(s["collection_status"] == "MISSING" for s in sections_meta):
+        hub_status = "OFFLINE"
+    elif (not full_complete) or any(s["status"] != "OK" for s in sections_meta):
+        hub_status = "DEGRADED"
+    else:
+        hub_status = "OK"
     valid_stamps = [s["stamp"] for s in sections_meta if s["stamp"]]
     newest_ts = max(valid_stamps) if valid_stamps else now_ts
     oldest_ts = min(valid_stamps) if valid_stamps else now_ts
@@ -1668,6 +1822,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "complete": full_complete,
         "core_complete": core_complete,
         "full_complete": full_complete,
+        "hub_status": hub_status,
         "build_cadence": m_cadence,
         "sections": sections_meta,
         "flags": flags_with_gaps,
@@ -1692,6 +1847,7 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "complete": full_complete,
         "core_complete": core_complete,
         "full_complete": full_complete,
+        "hub_status": hub_status,
         "build_cadence": m_cadence,
         "sections": sections_meta,
         "flags": flags_with_gaps,

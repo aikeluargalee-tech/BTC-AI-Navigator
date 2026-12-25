@@ -195,25 +195,59 @@ def live_spot_venues(con):
 
 
 def _book_metrics(bids, asks):
-    """bids/asks: list of (price, qty_btc). Returns mid, bands (+-0.5/1/2%), and largest walls within +-3%."""
-    if not bids or not asks:
+    """bids/asks: list of (price, qty_btc). Enforce valid, uncrossed book and full-side band coverage."""
+    def _clean_side(rows):
+        if not isinstance(rows, (list, tuple)) or not rows:
+            return None
+        levels = {}
+        for row in rows:
+            if not isinstance(row, (list, tuple)) or len(row) < 2:
+                return None
+            p = float(row[0])
+            q = float(row[1])
+            if not (p == p and q == q and p > 0 and q >= 0 and p < 1e9 and q < 1e9):
+                return None
+            if p in levels and levels[p] != q:
+                return None  # conflicting duplicate price level
+            levels[p] = q
+        return levels if levels else None
+
+    bid_map = _clean_side(bids)
+    ask_map = _clean_side(asks)
+    if not bid_map or not ask_map:
         return None
-    bids = sorted(bids, key=lambda x: -x[0])
-    asks = sorted(asks, key=lambda x: x[0])
-    best_bid, best_ask = bids[0][0], asks[0][0]
-    if best_bid <= 0 or best_ask <= 0:
-        return None
+    best_bid = max(bid_map.keys())
+    best_ask = min(ask_map.keys())
+    if best_bid <= 0 or best_ask <= 0 or best_bid >= best_ask:
+        return None  # crossed or invalid book
+    min_bid = min(bid_map.keys())
+    max_ask = max(ask_map.keys())
     mid = (best_bid + best_ask) / 2.0
+
     bands = {}
     for pct in (0.5, 1.0, 2.0):
         lo = mid * (1.0 - pct / 100.0)
         hi = mid * (1.0 + pct / 100.0)
-        b_btc = sum(q for p, q in bids if p >= lo)
-        a_btc = sum(q for p, q in asks if p <= hi)
-        bands[pct] = {"bid_btc": b_btc, "ask_btc": a_btc}
+        bid_ok = min_bid <= lo
+        ask_ok = max_ask >= hi
+        b_btc = sum(q for p, q in bid_map.items() if p >= lo) if bid_ok else None
+        a_btc = sum(q for p, q in ask_map.items() if p <= hi) if ask_ok else None
+        bands[pct] = {
+            "bid_btc": b_btc,
+            "ask_btc": a_btc,
+            "coverage": {
+                "mid": round(mid, 2),
+                "lo": round(lo, 2),
+                "hi": round(hi, 2),
+                "min_bid": round(min_bid, 2),
+                "max_ask": round(max_ask, 2),
+                "bid_complete": bid_ok,
+                "ask_complete": ask_ok,
+            },
+        }
     # Largest single resting price level within +-3%
-    near_bids = [(p, q) for p, q in bids if p >= mid * 0.97]
-    near_asks = [(p, q) for p, q in asks if p <= mid * 1.03]
+    near_bids = [(p, q) for p, q in bid_map.items() if p >= mid * 0.97]
+    near_asks = [(p, q) for p, q in ask_map.items() if p <= mid * 1.03]
     top_bid = max(near_bids, key=lambda x: x[1]) if near_bids else None
     top_ask = max(near_asks, key=lambda x: x[1]) if near_asks else None
     return {"mid": mid, "bands": bands, "top_bid": top_bid, "top_ask": top_ask}
@@ -236,31 +270,22 @@ def order_books(con):
     except Exception as e:
         notes.append(f"coinbase: {type(e).__name__}")
 
-    # OKX L2 (books-full up to 5000 levels so +-2% depth & +-3% walls are fully covered; fallback to books?sz=400)
+    # OKX L2 (strictly books-full?sz=5000; no truncated books?sz=400 fallback)
     okx_endpoint = None
     try:
-        row = None
-        for ep_name, okx_url in (
-            ("books-full", "https://www.okx.com/api/v5/market/books-full?instId=BTC-USDT&sz=5000"),
-            ("books", "https://www.okx.com/api/v5/market/books?instId=BTC-USDT&sz=400"),
-        ):
-            try:
-                d = _get(okx_url)
-                cand = (d.get("data") or [{}])[0]
-                if cand.get("bids") and cand.get("asks"):
-                    row = cand
-                    okx_endpoint = ep_name
-                    break
-            except Exception:
-                continue
-        if row:
-            bids = [(float(x[0]), float(x[1])) for x in row.get("bids", [])]
-            asks = [(float(x[0]), float(x[1])) for x in row.get("asks", [])]
+        d = _get("https://www.okx.com/api/v5/market/books-full?instId=BTC-USDT&sz=5000")
+        cand = (d.get("data") or [{}])[0]
+        if cand.get("bids") and cand.get("asks"):
+            bids = [(float(x[0]), float(x[1])) for x in cand.get("bids", [])]
+            asks = [(float(x[0]), float(x[1])) for x in cand.get("asks", [])]
             m = _book_metrics(bids, asks)
             if m:
                 per_venue["okx"] = m
+                okx_endpoint = "books-full"
+            else:
+                notes.append("okx: invalid/crossed book")
         else:
-            notes.append("okx: empty")
+            notes.append("okx: empty books-full")
     except Exception as e:
         notes.append(f"okx: {type(e).__name__}")
 
@@ -279,13 +304,32 @@ def order_books(con):
     if not per_venue:
         return CollectResult("order-books", False, note="; ".join(notes))
 
-    # Aggregate across all responding venues
+    # Aggregate per band ONLY across venues with full-side coverage on both bid and ask edges
     agg_bands = {}
     for pct in (0.5, 1.0, 2.0):
-        b_tot = sum(v["bands"][pct]["bid_btc"] for v in per_venue.values())
-        a_tot = sum(v["bands"][pct]["ask_btc"] for v in per_venue.values())
-        imb = ((b_tot - a_tot) / (b_tot + a_tot) * 100.0) if (b_tot + a_tot) > 0 else 0.0
-        agg_bands[pct] = {"bid_btc": b_tot, "ask_btc": a_tot, "imb_pct": imb}
+        covered_venues = []
+        uncovered_venues = []
+        for vname, vdata in per_venue.items():
+            bd = vdata["bands"][pct]
+            cov = bd["coverage"]
+            if cov["bid_complete"] and cov["ask_complete"] and bd["bid_btc"] is not None and bd["ask_btc"] is not None:
+                covered_venues.append(vname)
+            else:
+                uncovered_venues.append(vname)
+        if covered_venues:
+            b_tot = sum(per_venue[v]["bands"][pct]["bid_btc"] for v in covered_venues)
+            a_tot = sum(per_venue[v]["bands"][pct]["ask_btc"] for v in covered_venues)
+            imb = ((b_tot - a_tot) / (b_tot + a_tot) * 100.0) if (b_tot + a_tot) > 0 else None
+        else:
+            b_tot = a_tot = imb = None
+        agg_bands[pct] = {
+            "bid_btc": b_tot,
+            "ask_btc": a_tot,
+            "imb_pct": imb,
+            "covered_venues": covered_venues,
+            "uncovered_venues": uncovered_venues,
+            "per_venue_coverage": {v: per_venue[v]["bands"][pct]["coverage"] for v in per_venue},
+        }
 
     best_bid_wall = None
     best_ask_wall = None
@@ -314,14 +358,36 @@ def order_books(con):
 # ---------------------------------------------------------------- 3. DERIVATIVES (OKX + Deribit + CMC)
 
 def _filter_closed_okx_perp_taker(raw_rows, now_s, bar_sec=86400):
-    """Filter OKX perp taker rows to strictly closed bars (ts + bar_sec <= now_s), oldest -> newest."""
-    out = []
-    for r in reversed(raw_rows or []):
-        ts_s = _ms(r[0])
-        if ts_s + bar_sec > now_s:
+    """Filter OKX perp taker rows to strictly closed, aligned bars; dedup exact & quarantine conflicts."""
+    offset = 28800 if bar_sec == 86400 else 0  # OKX 1D contract bars open at 00:00 SGT (16:00 UTC)
+    slots = {}
+    conflicts = set()
+    for r in raw_rows or []:
+        if not isinstance(r, (list, tuple)) or len(r) < 3:
             continue
-        out.append((ts_s, float(r[1]), float(r[2])))
-    return out
+        try:
+            ms = int(r[0])
+            sell = float(r[1])
+            buy = float(r[2])
+        except (TypeError, ValueError):
+            continue
+        if ms < 0 or ms % 1000 != 0:
+            continue
+        ts_s = ms // 1000
+        if (ts_s + offset) % bar_sec != 0 or ts_s + bar_sec > now_s:
+            continue
+        if not (sell == sell and buy == buy and sell >= 0 and buy >= 0):
+            continue
+        vals = (sell, buy)
+        if ts_s in conflicts:
+            continue
+        if ts_s in slots:
+            if slots[ts_s] != vals:
+                conflicts.add(ts_s)
+                slots.pop(ts_s, None)
+            continue
+        slots[ts_s] = vals
+    return [(t, slots[t][0], slots[t][1]) for t in sorted(slots.keys())]
 
 
 def _filter_closed_okx_perp_taker_1h(raw_rows, now_s):
@@ -330,14 +396,111 @@ def _filter_closed_okx_perp_taker_1h(raw_rows, now_s):
 
 
 def _filter_closed_okx_4h_oi(raw_rows, now_s):
-    """Filter OKX 4H OI history to strictly closed 4h bars (ts + 14400 <= now_s), oldest -> newest."""
-    out = []
-    for r in reversed(raw_rows or []):
-        ts_s = _ms(r[0])
-        if ts_s + 14400 > now_s:
+    """Filter OKX 4H OI history to strictly closed, aligned 4h bars; dedup exact & quarantine conflicts."""
+    slots = {}
+    conflicts = set()
+    for r in raw_rows or []:
+        if not isinstance(r, (list, tuple)) or len(r) < 4:
             continue
-        out.append((ts_s, float(r[2]), float(r[3])))
-    return out
+        try:
+            ms = int(r[0])
+            oi_btc = float(r[2])
+            oi_usd = float(r[3])
+        except (TypeError, ValueError):
+            continue
+        if ms < 0 or ms % 1000 != 0:
+            continue
+        ts_s = ms // 1000
+        if ts_s % 14400 != 0 or ts_s + 14400 > now_s:
+            continue
+        if not (oi_btc == oi_btc and oi_usd == oi_usd and oi_btc >= 0 and oi_usd >= 0):
+            continue
+        vals = (oi_btc, oi_usd)
+        if ts_s in conflicts:
+            continue
+        if ts_s in slots:
+            if slots[ts_s] != vals:
+                conflicts.add(ts_s)
+                slots.pop(ts_s, None)
+            continue
+        slots[ts_s] = vals
+    return [(t, slots[t][0], slots[t][1]) for t in sorted(slots.keys())]
+
+
+def _parse_okx_funding_state(f_cur, hist_rows, now_s):
+    """Separate OKX upcoming 8h forecast funding from settled realizedRate history with conflict guards."""
+    forecast_pct = None
+    interval_verified = False
+    cur_ts = None
+    if isinstance(f_cur, dict):
+        try:
+            cur_ms = int(f_cur["fundingTime"]) if f_cur.get("fundingTime") not in (None, "") else None
+            nxt_ms = int(f_cur["nextFundingTime"]) if f_cur.get("nextFundingTime") not in (None, "") else None
+            interval_verified = bool(cur_ms is not None and nxt_ms is not None and (nxt_ms - cur_ms) == 28800000)
+            if f_cur.get("fundingRate") not in (None, ""):
+                cand = float(f_cur["fundingRate"]) * 100.0
+                if cand == cand and -1.0 <= cand <= 1.0:
+                    forecast_pct = cand
+            if f_cur.get("ts") not in (None, ""):
+                cur_ts = min(_ms(f_cur["ts"]), now_s)
+        except (TypeError, ValueError):
+            forecast_pct = None
+            interval_verified = False
+
+    settled_map = {}
+    conflicts = set()
+    for r in hist_rows or []:
+        if not isinstance(r, dict):
+            continue
+        try:
+            ts_settled = _ms(r["fundingTime"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if ts_settled > now_s or (ts_settled % 28800) != 0:
+            continue
+        raw_rate = r.get("realizedRate")
+        if raw_rate in (None, ""):
+            raw_rate = r.get("fundingRate")
+        if raw_rate in (None, ""):
+            continue
+        try:
+            rate_pct = float(raw_rate) * 100.0
+        except (TypeError, ValueError):
+            continue
+        if not (rate_pct == rate_pct and -1.0 <= rate_pct <= 1.0):
+            continue
+        if ts_settled in conflicts:
+            continue
+        if ts_settled in settled_map:
+            if abs(settled_map[ts_settled] - rate_pct) > 1e-12:
+                conflicts.add(ts_settled)
+                settled_map.pop(ts_settled, None)
+            continue
+        settled_map[ts_settled] = rate_pct
+
+    settled_rows = sorted(settled_map.items())
+    last_settled_ts = settled_rows[-1][0] if settled_rows else None
+    last_settled_pct = settled_rows[-1][1] if settled_rows else None
+
+    # Count consecutive settled 8h intervals backwards from latest valid settled slot
+    consec = 0
+    if last_settled_ts is not None:
+        cursor = last_settled_ts
+        while cursor in settled_map:
+            consec += 1
+            cursor -= 28800
+
+    return {
+        "funding_forecast_8h_pct": forecast_pct,
+        "funding_interval_verified": interval_verified,
+        "funding_pct": forecast_pct if interval_verified else None,
+        "funding_ts": cur_ts,
+        "settled_rows": settled_rows,
+        "funding_last_settled_8h_pct": last_settled_pct,
+        "funding_last_settled_ts": last_settled_ts,
+        "funding_settled_consecutive_n": consec,
+        "funding_settled_conflicts": len(conflicts),
+    }
 
 
 def okx_derivs(con):
@@ -348,15 +511,12 @@ def okx_derivs(con):
     stamp = 0
     now_s = int(time.time())
 
-    # Current funding (live) + up to 300 settled 8h funding intervals (~100 days!)
+    # Current funding (upcoming forecast) + up to 300 settled 8h realizedRate intervals (~100 days!)
     try:
         f_cur = _get("https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP")["data"][0]
-        fr_cur = float(f_cur["fundingRate"]) * 100.0
-        fts = min(_ms(f_cur.get("ts") or now_s * 1000), now_s)
-
         existing_n = con.execute("SELECT COUNT(*) FROM funding WHERE venue='okx' AND (ts % 28800)=0").fetchone()[0]
         pages = 3 if existing_n < 270 else 1
-        f_rows = []
+        hist_raw = []
         after_ms = None
         for _ in range(pages):
             url = "https://www.okx.com/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=100"
@@ -365,19 +525,24 @@ def okx_derivs(con):
             batch = _get(url).get("data") or []
             if not batch:
                 break
-            for r in batch:
-                ts_settled = _ms(r["fundingTime"])
-                if ts_settled <= now_s and (ts_settled % 28800) == 0:
-                    f_rows.append((ts_settled, float(r["fundingRate"]) * 100.0))
+            hist_raw.extend(batch)
             oldest = min(int(r["fundingTime"]) for r in batch)
             if oldest == after_ms:
                 break
             after_ms = oldest
 
-        if f_rows:
-            put_funding_many(con, "okx", "BTC-USDT-SWAP", f_rows)
-        extra["funding_pct"] = fr_cur
-        stamp = max(stamp, fts)
+        f_state = _parse_okx_funding_state(f_cur, hist_raw, now_s)
+        if f_state["settled_rows"]:
+            put_funding_many(con, "okx", "BTC-USDT-SWAP", f_state["settled_rows"])
+        if f_state["funding_pct"] is not None:
+            extra["funding_pct"] = f_state["funding_pct"]
+        extra["funding_forecast_8h_pct"] = f_state["funding_forecast_8h_pct"]
+        extra["funding_interval_verified"] = f_state["funding_interval_verified"]
+        extra["funding_last_settled_8h_pct"] = f_state["funding_last_settled_8h_pct"]
+        extra["funding_last_settled_ts"] = f_state["funding_last_settled_ts"]
+        extra["funding_settled_consecutive_n"] = f_state["funding_settled_consecutive_n"]
+        extra["funding_settled_conflicts"] = f_state["funding_settled_conflicts"]
+        stamp = max(stamp, f_state["funding_ts"] or f_state["funding_last_settled_ts"] or 0)
     except Exception as e:
         notes.append(f"funding: {type(e).__name__}")
 
@@ -409,10 +574,10 @@ def okx_derivs(con):
         con.commit()
         if oh_rows:
             put_oi_many(con, "okx", "BTC-USDT-SWAP-4H", oh_rows)
-        if len(oh_rows) >= 2:
+        if len(oh_rows) >= 2 and (oh_rows[-1][0] - oh_rows[-2][0]) == 14400:
             extra["oi_4h_delta_btc"] = oh_rows[-1][1] - oh_rows[-2][1]
             extra["oi_4h_delta_pct"] = (oh_rows[-1][1] / oh_rows[-2][1] - 1.0) * 100.0 if oh_rows[-2][1] else None
-        if len(oh_rows) >= 7:
+        if len(oh_rows) >= 7 and (oh_rows[-1][0] - oh_rows[-7][0]) == 6 * 14400:
             extra["oi_24h_delta_btc"] = oh_rows[-1][1] - oh_rows[-7][1]
             extra["oi_24h_delta_pct"] = (oh_rows[-1][1] / oh_rows[-7][1] - 1.0) * 100.0 if oh_rows[-7][1] else None
     except Exception as e:

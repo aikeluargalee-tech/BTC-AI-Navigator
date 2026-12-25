@@ -190,15 +190,66 @@ def anchored_vwap(bars, anchor_ts):
     return tot_tpv / tot_v
 
 
+def contiguous_window(bars, n, step, end_ts=None):
+    """Return strictly contiguous n closed slots ending at the latest valid bar, plus coverage metadata.
+
+    Deduplicates identical duplicate timestamps and quarantines conflicting duplicate timestamps.
+    """
+    if n <= 0 or step <= 0:
+        return [], {"expected": max(0, n), "usable": 0, "first_ts": None, "last_ts": None, "step_sec": step, "duplicates": 0, "conflicts": 0, "gaps": 0, "status": "empty"}
+    seen = {}
+    conflicts = set()
+    duplicates = 0
+    for b in bars or []:
+        ts = int(b[0])
+        if end_ts is not None and ts + step > int(end_ts):
+            continue
+        if ts in conflicts:
+            continue
+        if ts in seen:
+            if seen[ts] == tuple(b):
+                duplicates += 1
+            else:
+                conflicts.add(ts)
+                seen.pop(ts, None)
+            continue
+        seen[ts] = tuple(b)
+    if not seen:
+        status = "conflict" if conflicts else "empty"
+        return [], {"expected": n, "usable": 0, "first_ts": None, "last_ts": None, "step_sec": step, "duplicates": duplicates, "conflicts": len(conflicts), "gaps": 0, "status": status}
+
+    latest_ts = max(seen.keys())
+    if end_ts is not None and conflicts:
+        req_slots = [latest_ts - i * step for i in range(n)]
+        if any(t in conflicts for t in req_slots):
+            return [], {"expected": n, "usable": sum(1 for t in req_slots if t in seen), "first_ts": min(seen.keys()), "last_ts": latest_ts, "step_sec": step, "duplicates": duplicates, "conflicts": len(conflicts), "gaps": 0, "status": "conflict"}
+
+    expected_slots = [latest_ts - i * step for i in range(n - 1, -1, -1)]
+    present = [t for t in expected_slots if t in seen]
+    conflict_hits = sum(1 for t in expected_slots if t in conflicts)
+    if conflict_hits > 0:
+        return [], {"expected": n, "usable": len(present), "first_ts": present[0] if present else None, "last_ts": present[-1] if present else None, "step_sec": step, "duplicates": duplicates, "conflicts": conflict_hits, "gaps": n - len(present) - conflict_hits, "status": "conflict"}
+    if len(present) < n:
+        earliest_avail = min(seen.keys())
+        has_gap = any(t not in seen for t in expected_slots if t > earliest_avail)
+        status = "gap" if has_gap else "short"
+        return [], {"expected": n, "usable": len(present), "first_ts": present[0] if present else None, "last_ts": present[-1] if present else None, "step_sec": step, "duplicates": duplicates, "conflicts": len(conflicts), "gaps": n - len(present), "status": status}
+
+    window = [seen[t] for t in expected_slots]
+    return window, {"expected": n, "usable": n, "first_ts": expected_slots[0], "last_ts": expected_slots[-1], "step_sec": step, "duplicates": duplicates, "conflicts": len(conflicts), "gaps": 0, "status": "complete"}
+
+
 def volume_profile(bars, bin_size=100.0, va_pct=0.70):
     """Compute POC, VAH, VAL (70% value area), and interior HVN/LVN zones from closed bars."""
     if len(bars) < 24:
         return None
     bins = {}
+    input_vol = 0.0
     for b in bars:
         hi, lo, vol = b[2], b[3], b[5]
-        if vol <= 0 or hi < lo:
+        if vol <= 0 or hi < lo or not math.isfinite(vol):
             continue
+        input_vol += vol
         b_lo = int(math.floor(lo / bin_size))
         b_hi = int(math.floor(hi / bin_size))
         n_bins = b_hi - b_lo + 1
@@ -208,7 +259,10 @@ def volume_profile(bars, bin_size=100.0, va_pct=0.70):
     if not bins:
         return None
     total_vol = sum(bins.values())
-    if total_vol <= 0:
+    if total_vol <= 0 or not math.isfinite(total_vol):
+        return None
+    conservation_ok = math.isclose(total_vol, input_vol, rel_tol=1e-9, abs_tol=1e-9)
+    if not conservation_ok:
         return None
     poc_idx = max(bins, key=lambda k: bins[k])
     sorted_keys = sorted(bins.keys())
@@ -286,15 +340,23 @@ def volume_profile(bars, bin_size=100.0, va_pct=0.70):
         if len(lvns) >= 2:
             break
 
+    val_out = val_key * bin_size
+    poc_out = (poc_idx + 0.5) * bin_size
+    vah_out = (vah_key + 1.0) * bin_size
+    if not (val_out <= poc_out <= vah_out):
+        return None
     return {
-        "poc": (poc_idx + 0.5) * bin_size,
-        "vah": (vah_key + 1.0) * bin_size,
-        "val": val_key * bin_size,
+        "poc": poc_out,
+        "vah": vah_out,
+        "val": val_out,
         "hvns": sorted((k + 0.5) * bin_size for k in hvns),
         "lvns": sorted((k + 0.5) * bin_size for k in lvns),
         "bins": [{"p": round((k + 0.5) * bin_size, 2), "v": round(bins[k], 2)} for k in sorted_keys],
         "bin_size": bin_size,
         "bars": len(bars),
+        "input_btc": round(input_vol, 6),
+        "allocated_btc": round(total_vol, 6),
+        "volume_conservation_ok": conservation_ok,
     }
 
 
@@ -336,7 +398,7 @@ def swing_levels_7bar(bars, ref_price, lookback=120, floor_lookback=45, left_rig
             lows.append((ts, lo))
 
     above_highs = [p for p in highs if p[1] > ref_price]
-    upper = above_highs[-1] if above_highs else (highs[-1] if highs else None)
+    upper = above_highs[-1] if above_highs else None
 
     floor_cutoff_ts = int(window[-min(floor_lookback, n)][0])
     recent_lows = [p for p in lows if p[0] >= floor_cutoff_ts] or lows

@@ -504,9 +504,10 @@ def test_coinbase_premium_hourly_bucketing():
 
 
 def test_okx_l2_uses_books_full():
-    """OKX L2 order-book collector must query books-full?sz=5000 before books?sz=400 fallback."""
+    """OKX L2 order-book collector must strictly use books-full?sz=5000 (no truncated books?sz=400 fallback)."""
     src = (ROOT / "sources.py").read_text(encoding="utf-8")
     assert "market/books-full?instId=BTC-USDT&sz=5000" in src, "OKX L2 collector must use books-full?sz=5000"
+    assert "market/books?instId=BTC-USDT&sz=400" not in src, "Truncated OKX books?sz=400 fallback must be removed"
 
 
 def test_kote_payload_extractor():
@@ -953,6 +954,171 @@ def test_multitimeframe_spot_and_perp_cvd_closed_1h():
         assert pc == {"1h": 150.0, "4h": 90.0, "24h": -310.0, "7d": None, "30d": None}, f"Bad perp_cvd_btc: {pc}"
         assert "1H +50 BTC · 4H +80 BTC · 24H +280 BTC" in md_txt
         assert "1H +150 BTC · 4H +90 BTC · 24H -310 BTC" in md_txt
+
+
+def test_l2_full_side_depth_coverage_guard():
+    """_book_metrics() must reject crossed/conflicting books and mark uncovered bands None (never truncated sums)."""
+    import sources as _sources
+
+    # Crossed book rejected
+    assert _sources._book_metrics([[50000.0, 1.0]], [[49999.0, 1.0]]) is None
+    # Conflicting duplicate price rejected
+    assert _sources._book_metrics([[49900.0, 1.0], [49900.0, 2.0]], [[50100.0, 1.0]]) is None
+
+    # Book covers +-0.5% and +-1.0%, but stops short of +-2.0% on the ask side
+    bids = [(49900.0, 2.0), (49700.0, 3.0), (49400.0, 4.0), (49000.0, 5.0)]
+    asks = [(50100.0, 1.0), (50300.0, 2.0), (50600.0, 3.0)]  # max_ask = 50600 < 51000 (+2%)
+    m = _sources._book_metrics(bids, asks)
+    assert m is not None
+    assert m["bands"][0.5]["bid_btc"] == 2.0 and m["bands"][0.5]["ask_btc"] == 1.0
+    assert m["bands"][1.0]["bid_btc"] == 5.0 and m["bands"][1.0]["ask_btc"] == 3.0
+    assert m["bands"][2.0]["bid_btc"] == 14.0 and m["bands"][2.0]["ask_btc"] is None
+    assert m["bands"][2.0]["coverage"]["bid_complete"] is True
+    assert m["bands"][2.0]["coverage"]["ask_complete"] is False
+
+
+def test_runtime_contiguous_slot_guards():
+    """contiguous_window() must reject missing slots and conflicting duplicate timestamps at runtime."""
+    import compute as _compute
+
+    base = 1796000400  # aligned 1H
+    bars = [(base + i * 3600, 100.0, 101.0, 99.0, 100.0, 10.0, 1000.0, 5.0) for i in range(6)]
+    win, cov = _compute.contiguous_window(bars, 4, 3600, end_ts=base + 6 * 3600)
+    assert cov["status"] == "complete" and len(win) == 4
+
+    # Remove bar 4 -> gap inside last 4 slots must fail closed
+    gappy = [b for i, b in enumerate(bars) if i != 4]
+    win_g, cov_g = _compute.contiguous_window(gappy, 4, 3600, end_ts=base + 6 * 3600)
+    assert win_g == [] and cov_g["status"] == "gap"
+
+    # Conflicting duplicate at bar 3 -> conflict quarantined
+    conf = list(bars) + [(base + 3 * 3600, 100.0, 105.0, 99.0, 102.0, 20.0, 2000.0, 10.0)]
+    win_c, cov_c = _compute.contiguous_window(conf, 4, 3600, end_ts=base + 6 * 3600)
+    assert win_c == [] and cov_c["status"] == "conflict"
+
+    # Identical duplicate collapses cleanly
+    dup = list(bars) + [bars[4]]
+    win_d, cov_d = _compute.contiguous_window(dup, 4, 3600, end_ts=base + 6 * 3600)
+    assert cov_d["status"] == "complete" and cov_d["duplicates"] == 1 and len(win_d) == 4
+
+
+def test_okx_settled_vs_forecast_funding_separation():
+    """OKX funding parser must separate verified 8h forecast from settled realizedRate and quarantine conflicts."""
+    import sources as _sources
+
+    now_s = 1797955200  # exact 8h boundary
+    t0 = now_s - 28800
+    t1 = t0 - 28800
+    t2 = t1 - 28800
+    f_cur = {
+        "fundingRate": "0.0001",
+        "fundingTime": str(now_s * 1000),
+        "nextFundingTime": str((now_s + 28800) * 1000),
+        "ts": str((now_s - 60) * 1000),
+    }
+    hist = [
+        {"fundingTime": str(t0 * 1000), "realizedRate": "0.00005", "fundingRate": "0.00009"},
+        {"fundingTime": str(t1 * 1000), "realizedRate": "0.00004"},
+        {"fundingTime": str(t1 * 1000), "realizedRate": "0.00008"},  # conflict!
+        {"fundingTime": str(t2 * 1000), "realizedRate": "0.00003"},
+    ]
+    st = _sources._parse_okx_funding_state(f_cur, hist, now_s)
+    assert st["funding_interval_verified"] is True
+    assert abs(st["funding_forecast_8h_pct"] - 0.01) < 1e-9
+    assert abs(st["funding_last_settled_8h_pct"] - 0.005) < 1e-9  # realizedRate, NOT fundingRate 0.009
+    assert st["funding_settled_conflicts"] == 1
+    assert st["funding_settled_consecutive_n"] == 1  # broken by quarantined conflict at t1
+
+    # Unverified interval -> legacy funding_pct suppressed
+    f_bad = dict(f_cur, nextFundingTime=str((now_s + 14400) * 1000))
+    st_bad = _sources._parse_okx_funding_state(f_bad, hist, now_s)
+    assert st_bad["funding_interval_verified"] is False and st_bad["funding_pct"] is None
+
+
+def test_read_time_freshness_and_spoke_rollup():
+    """Read-time freshness projector flags expired sections and preserves collection vs completeness status."""
+    import freshness as _freshness
+    import pack as _pack
+    import store as _store
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "rt.db"))
+        now_s = 1796521200
+        _, meta = _pack.build(con, {}, now_ts=now_s, pack_no=1)
+        con.close()
+        metrics = meta["metrics"]
+        assert metrics["hub_status"] in ("OK", "DEGRADED", "OFFLINE")
+        for s in metrics["sections"]:
+            assert "collection_status" in s and "completeness_status" in s and "max_age_h" in s
+
+        # Freshness evaluation 200h later must flip all sections with stamps to STALE without mutating metrics
+        snap_before = json.dumps(metrics["sections"], sort_keys=True)
+        rt = _freshness.evaluate_freshness(metrics, now_ts=now_s + 200 * 3600)
+        assert rt["hub_status"] in ("DEGRADED", "OFFLINE")
+        assert rt["complete"] is False
+        assert "UTC" in rt["checked_utc"] and "SGT" in rt["checked_sgt"]
+        assert json.dumps(metrics["sections"], sort_keys=True) == snap_before
+
+
+def test_sr_zones_spot_relative_and_interactions():
+    """S/R zones must prevent resistance-below-spot, deduplicate sources, and separate wick vs breach vs retest."""
+    import compute as _compute
+    import sr_zones as _srz
+
+    # Resistance-below-spot fix in legacy swing_levels_7bar
+    bars_low = [(1790000000 + i * 86400, 50000.0, 50500.0, 49500.0, 50000.0, 100.0, 5e6, 50.0) for i in range(40)]
+    bars_low[20] = (1790000000 + 20 * 86400, 50000.0, 52000.0, 49500.0, 51000.0, 100.0, 5e6, 50.0)
+    sl_above = _compute.swing_levels_7bar(bars_low, ref_price=60000.0)
+    assert sl_above["upper_level"] is None, f"Resistance-below-spot bug returned {sl_above['upper_level']}"
+
+    # Interaction classifier: wick rejection, confirmed breach, retest
+    t0 = 1796000400
+    lo, hi = 50000.0, 50200.0
+    seq = [
+        (t0, 49500, 49800, 49400, 49700, 10, 0, 0),            # below
+        (t0 + 3600, 49700, 50150, 49650, 49850, 10, 0, 0),     # wick rejection
+        (t0 + 7200, 49850, 50400, 50050, 50350, 10, 0, 0),     # confirmed breach above (not full-span)
+        (t0 + 10800, 50350, 50600, 50300, 50550, 10, 0, 0),    # cleanly above
+        (t0 + 14400, 50550, 50600, 50100, 50450, 10, 0, 0),    # retest holding above
+    ]
+    inter = _srz.classify_zone_interactions(lo, hi, t0, seq)
+    assert inter["wick_rejections"] >= 1
+    assert inter["confirmed_breaches"] >= 1
+    assert inter["retests"] >= 1
+    assert inter["latest_state"] == "retest", f"Expected retest, got {inter}"
+
+    # Spot-relative strict ranking
+    derived = [
+        {"frame": "1h", "method": "lvl_low", "price": 48000.0, "origin_ts": t0, "ready_ts": t0},
+        {"frame": "1h", "method": "lvl_low", "price": 48000.0, "origin_ts": t0, "ready_ts": t0},  # duplicate
+        {"frame": "1h", "method": "lvl_high", "price": 52000.0, "origin_ts": t0, "ready_ts": t0},
+    ]
+    zr = _srz.build_sr_zones([], [], [], ref_spot=50000.0, derived_levels=derived, atr14_1h=200.0, now_ts=t0 + 3600)
+    assert all(z["lo"] > 50000.0 for z in zr["above"])
+    assert all(z["hi"] < 50000.0 for z in zr["below"])
+    assert zr["total_points"] == 2  # duplicate collapsed
+
+
+def test_volume_profile_24h_migration_and_confluence():
+    """pack.build() emits 24H/7D/30D VPs with volume conservation, hourly-bin note, POC migration, and S/R confluence."""
+    import pack as _pack
+    import store as _store
+
+    db = ROOT / "navigator.db"
+    if not db.exists():
+        return
+    con = _store.connect(str(db))
+    _, meta = _pack.build(con, {}, now_ts=1796272234, pack_no=1)
+    con.close()
+    st = meta["metrics"]["structure"]
+    for key in ("volume_profile_24h", "volume_profile_7d", "volume_profile"):
+        vp = st.get(key)
+        assert vp is not None, f"Missing {key}"
+        assert vp["volume_conservation_ok"] is True
+        assert "hourly-bin" in vp["approximation_note"]
+        assert "poc_migration" in vp and "24h_delta_usd" in vp["poc_migration"]
+    assert isinstance(st.get("sr_zones"), dict)
+    assert isinstance(st.get("volume_profile_confluence"), list)
 
 
 if __name__ == "__main__":
