@@ -66,17 +66,25 @@ def aggregate_1m_bars(bars_1m, minutes, end_ts=None):
         b_ts = (ts // step) * step
         buckets.setdefault(b_ts, {})[ts] = b
 
+    first_retained = min(clean.keys())
     out = []
     dropped_partial = 0
+    dropped_edge_partial = 0
+    dropped_internal_gap = 0
     missing_minutes = 0
     for b_ts in sorted(buckets.keys()):
         if end_ts is not None and b_ts + step > int(end_ts):
             continue
         bmap = buckets[b_ts]
         req = [b_ts + i * 60 for i in range(minutes)]
-        if len(bmap) != minutes or any(t not in bmap for t in req):
+        missing_here = [t for t in req if t not in bmap]
+        if missing_here:
             dropped_partial += 1
-            missing_minutes += sum(1 for t in req if t not in bmap)
+            missing_minutes += len(missing_here)
+            if all(t < first_retained for t in missing_here):
+                dropped_edge_partial += 1
+            else:
+                dropped_internal_gap += 1
             continue
         ordered = [bmap[t] for t in req]
         o = float(ordered[0][1])
@@ -89,12 +97,14 @@ def aggregate_1m_bars(bars_1m, minutes, end_ts=None):
         tr = sum(int(x[8]) for x in ordered if len(x) >= 9 and x[8] is not None)
         out.append((b_ts, o, h, l, c, v, qv, tbv, tr))
 
-    status = "complete" if out and dropped_partial == 0 and conflicts == 0 else ("partial" if out else "empty")
+    status = "complete" if out and dropped_internal_gap == 0 and conflicts == 0 else ("partial" if out else "empty")
     return out, {
         "status": status,
         "expected_bucket_sec": step,
         "usable_buckets": len(out),
         "dropped_partial": dropped_partial,
+        "dropped_edge_partial": dropped_edge_partial,
+        "dropped_internal_gap": dropped_internal_gap,
         "missing_minutes": missing_minutes,
         "conflicts": conflicts,
         "first_open_ts": out[0][0] if out else None,
@@ -102,7 +112,7 @@ def aggregate_1m_bars(bars_1m, minutes, end_ts=None):
     }
 
 
-def _bar_flow_summary(bars, step_sec, has_taker=True):
+def _bar_flow_summary(bars, step_sec, has_taker=True, has_trades=True):
     """Return latest closed bar delta, volume, range, return, and trades summary."""
     if not bars:
         return None
@@ -111,13 +121,14 @@ def _bar_flow_summary(bars, step_sec, has_taker=True):
     vol = float(last[5])
     qv = float(last[6]) if len(last) >= 7 else 0.0
     tbv = float(last[7]) if len(last) >= 8 else 0.0
-    trades = int(last[8]) if len(last) >= 9 and last[8] is not None else None
+    trades = (int(last[8]) if len(last) >= 9 and last[8] is not None else None) if has_trades else None
     buy_btc = tbv if has_taker and tbv > 0 else (tbv if has_taker and vol == 0 else None)
     sell_btc = (vol - buy_btc) if buy_btc is not None else None
     delta_btc = (buy_btc - sell_btc) if (buy_btc is not None and sell_btc is not None) else None
     ret_pct = ((float(last[4]) / prev_c) - 1.0) * 100.0 if prev_c > 0 else None
+    o2c_pct = ((float(last[4]) / float(last[1])) - 1.0) * 100.0 if float(last[1]) > 0 else None
     rng_pct = ((float(last[2]) - float(last[3])) / float(last[1]) * 100.0) if float(last[1]) > 0 else None
-    return {
+    out = {
         "open_ts": int(last[0]),
         "close_ts": int(last[0]) + step_sec,
         "open_utc": _utc_str(last[0]),
@@ -126,15 +137,21 @@ def _bar_flow_summary(bars, step_sec, has_taker=True):
         "high": _r(last[2], 2),
         "low": _r(last[3], 2),
         "close": _r(last[4], 2),
+        "prev_close": _r(prev_c, 2),
         "volume_btc": _r(vol, 4),
         "quote_volume": _r(qv, 2),
         "taker_buy_btc": _r(buy_btc, 4),
         "taker_sell_btc": _r(sell_btc, 4),
         "signed_delta_btc": _r(delta_btc, 4),
         "trades": trades,
+        "return_basis": "prev_close_to_close",
         "return_pct": _r(ret_pct, 4),
+        "open_to_close_pct": _r(o2c_pct, 4),
         "range_pct": _r(rng_pct, 4),
     }
+    if not has_trades:
+        out["trades_reason"] = "UNAVAILABLE — OKX public candles endpoint does not report trade counts"
+    return out
 
 
 def _short_crash_metrics(bars, step_sec, has_taker=True):
@@ -175,7 +192,10 @@ def _short_crash_metrics(bars, step_sec, has_taker=True):
         "close_ts": int(last[0]) + step_sec,
         "status": "EARLY_WARNING" if flags else "NORMAL",
         "basis": "closed_bar",
+        "prev_close": _r(float(prev[4]), 2),
+        "return_basis": "prev_close_to_close",
         "return_pct": _r(ret_pct, 4),
+        "open_to_close_pct": _r(((c / o) - 1.0) * 100.0 if o > 0 else None, 4),
         "range_pct": _r(rng_pct, 4),
         "atr14": _r(atr_cur, 2),
         "atr14_prev": _r(atr_prev, 2),
@@ -324,6 +344,8 @@ def evaluate_eac(bin_1m_closed, flagged_events, now_ts, horizon_min=60):
             "anchor_close_ts": start_ts,
             "anchor_close_utc": _utc_str(start_ts),
             "anchor_close_sgt": _sgt_str(start_ts),
+            "window_start_ts": start_ts,
+            "window_end_exclusive_ts": start_ts + horizon_min * 60,
             "anchor_price": _r(anchor_px, 2),
             "state": state,
             "outcome": outcome,
@@ -370,6 +392,8 @@ def build_intraday_bundle(
     cg_btc_global,
     now_ts,
     okx_oi_1h=None,
+    okx_oi_4h=None,
+    prior_eac_events=None,
 ):
     """Build F1 (rolling 24H), F2 (1m/3m/5m/15m), F3 (short flow), F4 (matched table), F8, F9, F10."""
     bin_1m_closed = [b for b in (bin_1m or []) if int(b[0]) + 60 <= int(now_ts)]
@@ -445,10 +469,10 @@ def build_intraday_bundle(
             "symbol": "BTC-USDT-SWAP",
             "market_type": "perpetual",
             "bars_1m_stored": len(okx_1m_closed),
-            "1m": _bar_flow_summary(okx_1m_closed, 60, has_taker=False),
-            "3m": _bar_flow_summary(okx_3m, 180, has_taker=False),
-            "5m": _bar_flow_summary(okx_5m, 300, has_taker=False),
-            "15m": _bar_flow_summary(okx_15m, 900, has_taker=False),
+            "1m": _bar_flow_summary(okx_1m_closed, 60, has_taker=False, has_trades=False),
+            "3m": _bar_flow_summary(okx_3m, 180, has_taker=False, has_trades=False),
+            "5m": _bar_flow_summary(okx_5m, 300, has_taker=False, has_trades=False),
+            "15m": _bar_flow_summary(okx_15m, 900, has_taker=False, has_trades=False),
             "coverage": {"3m": cov_o3, "5m": cov_o5, "15m": cov_o15},
         },
     }
@@ -498,20 +522,59 @@ def build_intraday_bundle(
     }
 
     # F4 — Matched 15m / 1H / 4H / 24H positioning comparison table (no interpolation!)
-    w_oi5, _ = C.contiguous_window(okx_oi_5m, 4, 300, end_ts=now_ts)  # 4 marks = 15m span
-    oi_15m_btc = _r(float(w_oi5[-1][1]) - float(w_oi5[0][1]), 3) if w_oi5 else None
-    oi_15m_usd = _r(float(w_oi5[-1][2]) - float(w_oi5[0][2]), 2) if w_oi5 else None
-    oi_15m_pct = _r((float(w_oi5[-1][1]) / float(w_oi5[0][1]) - 1.0) * 100.0, 3) if (w_oi5 and float(w_oi5[0][1]) > 0) else None
+    def _oi_meta(win, step_sec, src_label, fallback_btc=None, fallback_pct=None):
+        formula = "(oi_end_btc - oi_start_btc) / oi_start_btc * 100"
+        if win and len(win) >= 2:
+            st_ts, en_ts = int(win[0][0]), int(win[-1][0])
+            st_b, en_b = float(win[0][1]), float(win[-1][1])
+            st_u, en_u = float(win[0][2]), float(win[-1][2])
+            return {
+                "oi_start_ts": st_ts,
+                "oi_end_ts": en_ts,
+                "oi_start_btc": _r(st_b, 3),
+                "oi_end_btc": _r(en_b, 3),
+                "oi_delta_btc": _r(en_b - st_b, 3),
+                "oi_delta_usd": _r(en_u - st_u, 2),
+                "oi_delta_pct": _r((en_b / st_b - 1.0) * 100.0, 3) if st_b > 0 else None,
+                "oi_pct_formula": formula,
+                "oi_units": "BTC/USD/pct",
+                "oi_source": src_label,
+                "oi_reason": None,
+            }
+        return {
+            "oi_start_ts": None,
+            "oi_end_ts": None,
+            "oi_start_btc": None,
+            "oi_end_btc": None,
+            "oi_delta_btc": _r(fallback_btc, 3),
+            "oi_delta_usd": None,
+            "oi_delta_pct": _r(fallback_pct, 3),
+            "oi_pct_formula": formula,
+            "oi_units": "BTC/USD/pct",
+            "oi_source": src_label if fallback_btc is not None else None,
+            "oi_reason": None if fallback_btc is not None else f"UNAVAILABLE — {src_label} missing contiguous closed window ({step_sec}s)",
+        }
 
+    w_oi5, _ = C.contiguous_window(okx_oi_5m, 4, 300, end_ts=now_ts)  # 4 marks = 15m span
     w_oi1h, _ = C.contiguous_window(okx_oi_1h, 2, 3600, end_ts=now_ts) if okx_oi_1h else ([], {})
-    oi_1h_btc = _r(float(w_oi1h[-1][1]) - float(w_oi1h[0][1]), 3) if w_oi1h else None
-    oi_1h_usd = _r(float(w_oi1h[-1][2]) - float(w_oi1h[0][2]), 2) if w_oi1h else None
-    oi_1h_pct = _r((float(w_oi1h[-1][1]) / float(w_oi1h[0][1]) - 1.0) * 100.0, 3) if (w_oi1h and float(w_oi1h[0][1]) > 0) else None
+    w_oi4h, _ = C.contiguous_window(okx_oi_4h, 2, 14400, end_ts=now_ts) if okx_oi_4h else ([], {})
+    w_oi24h, _ = C.contiguous_window(okx_oi_4h, 7, 14400, end_ts=now_ts) if okx_oi_4h else ([], {})
 
     p15_ret, _ = _bar_return_pct(bin_15m, 1, 900, now_ts)
     p1h_ret, _ = _bar_return_pct(b_h1_closed, 1, 3600, now_ts)
     p4h_ret, _ = _bar_return_pct(b_h1_closed, 4, 3600, now_ts)
     p24h_ret, _ = _bar_return_pct(b_h1_closed, 24, 3600, now_ts)
+
+    def _px_span(bars, n, step_sec):
+        if len(bars) < n:
+            return None, None
+        sub = bars[-n:]
+        return int(sub[0][0]), int(sub[-1][0]) + int(step_sec)
+
+    p15_st, p15_en = _px_span(bin_15m, 1, 900)
+    p1h_st, p1h_en = _px_span(b_h1_closed, 1, 3600)
+    p4h_st, p4h_en = _px_span(b_h1_closed, 4, 3600)
+    p24h_st, p24h_en = _px_span(b_h1_closed, 24, 3600)
 
     b15_sum = _bar_flow_summary(bin_15m, 900, has_taker=True)
     okx_fr_fc = okx_ex.get("funding_forecast_8h_pct")
@@ -528,11 +591,11 @@ def build_intraday_bundle(
         "okx_funding_last_settled_ts": okx_ex.get("funding_last_settled_ts"),
         "windows": {
             "15m": {
+                "price_start_ts": p15_st,
+                "price_end_ts": p15_en,
+                "price_return_basis": "open_to_close_of_window",
                 "price_chg_pct": p15_ret,
-                "oi_delta_btc": oi_15m_btc,
-                "oi_delta_usd": oi_15m_usd,
-                "oi_delta_pct": oi_15m_pct,
-                "oi_source": "okx:open-interest-history(5m)" if w_oi5 else None,
+                **_oi_meta(w_oi5, 300, "okx:open-interest-history(5m)"),
                 "spot_cvd_btc": b15_sum["signed_delta_btc"] if b15_sum else None,
                 "perp_cvd_btc": _r(o15_val, 2) if o15_val is not None else None,
                 "btc_liq_longs_usd": None,
@@ -540,12 +603,11 @@ def build_intraday_bundle(
                 "liq_reason": "UNAVAILABLE — sub-24H realized BTC liquidations require paid API or 24/7 WebSocket recorder",
             },
             "1h": {
+                "price_start_ts": p1h_st,
+                "price_end_ts": p1h_en,
+                "price_return_basis": "open_to_close_of_window",
                 "price_chg_pct": p1h_ret,
-                "oi_delta_btc": oi_1h_btc,
-                "oi_delta_usd": oi_1h_usd,
-                "oi_delta_pct": oi_1h_pct,
-                "oi_source": "okx:open-interest-history(1H)" if w_oi1h else None,
-                "oi_reason": None if w_oi1h else "UNAVAILABLE — OKX 1H OI history missing contiguous closed pair",
+                **_oi_meta(w_oi1h, 3600, "okx:open-interest-history(1H)"),
                 "spot_cvd_btc": (spot_cvd_btc or {}).get("1h"),
                 "perp_cvd_btc": (perp_cvd_btc or {}).get("1h"),
                 "btc_liq_longs_usd": None,
@@ -553,11 +615,11 @@ def build_intraday_bundle(
                 "liq_reason": "UNAVAILABLE — sub-24H realized BTC liquidations require paid API or 24/7 WebSocket recorder",
             },
             "4h": {
+                "price_start_ts": p4h_st,
+                "price_end_ts": p4h_en,
+                "price_return_basis": "open_to_close_of_window",
                 "price_chg_pct": p4h_ret,
-                "oi_delta_btc": _r(okx_ex.get("oi_4h_delta_btc"), 3),
-                "oi_delta_usd": None,
-                "oi_delta_pct": _r(okx_ex.get("oi_4h_delta_pct"), 3),
-                "oi_source": "okx:open-interest-history(4H)" if okx_ex.get("oi_4h_delta_btc") is not None else None,
+                **_oi_meta(w_oi4h, 14400, "okx:open-interest-history(4H)", okx_ex.get("oi_4h_delta_btc"), okx_ex.get("oi_4h_delta_pct")),
                 "spot_cvd_btc": (spot_cvd_btc or {}).get("4h"),
                 "perp_cvd_btc": (perp_cvd_btc or {}).get("4h"),
                 "btc_liq_longs_usd": None,
@@ -565,15 +627,17 @@ def build_intraday_bundle(
                 "liq_reason": "UNAVAILABLE — sub-24H realized BTC liquidations require paid API or 24/7 WebSocket recorder",
             },
             "24h": {
+                "price_start_ts": p24h_st,
+                "price_end_ts": p24h_en,
+                "price_return_basis": "open_to_close_of_window",
                 "price_chg_pct": p24h_ret,
-                "oi_delta_btc": _r(okx_ex.get("oi_24h_delta_btc"), 3),
-                "oi_delta_usd": None,
-                "oi_delta_pct": _r(okx_ex.get("oi_24h_delta_pct"), 3),
-                "oi_source": "okx:open-interest-history(4H)" if okx_ex.get("oi_24h_delta_btc") is not None else None,
+                **_oi_meta(w_oi24h, 14400, "okx:open-interest-history(4H)", okx_ex.get("oi_24h_delta_btc"), okx_ex.get("oi_24h_delta_pct")),
                 "spot_cvd_btc": (spot_cvd_btc or {}).get("24h"),
                 "perp_cvd_btc": (perp_cvd_btc or {}).get("24h"),
                 "btc_liq_longs_usd": cg_liq_l,
                 "btc_liq_shorts_usd": cg_liq_s,
+                "liq_as_of_ts": (cg_btc_global or {}).get("ts"),
+                "liq_window_type": "rolling_24h_live_snapshot" if cg_liq_l is not None else None,
                 "liq_source": "coinglass:btc_all_venues_24h" if cg_liq_l is not None else None,
             },
         },
@@ -590,10 +654,24 @@ def build_intraday_bundle(
     # F9 — CCAM (final 10% of closed 1H=6m, 4H=24m, 1D=144m)
     ccam, flagged = evaluate_ccam(bin_1m_closed, [("1h", 3600, 6), ("4h", 14400, 24), ("1d", 86400, 144)], now_ts)
 
-    # F10 — Post-close Event-Anchored Clock (60 consecutive closed 1m bars)
-    eac = evaluate_eac(bin_1m_closed, flagged, now_ts, horizon_min=60)
+    # F10 — Persistent & overlap-preserving post-close Event-Anchored Clock (60 consecutive closed 1m bars)
+    ev_map = {}
+    for ev in (prior_eac_events or []):
+        try:
+            a_ts = int(ev["anchor_close_ts"])
+            if a_ts >= int(now_ts) - 24 * 3600 and a_ts <= int(now_ts):
+                ev_map[(str(ev["timeframe"]), a_ts)] = dict(ev)
+        except Exception:
+            continue
+    for ev in flagged:
+        ev_map[(str(ev["timeframe"]), int(ev["anchor_close_ts"]))] = dict(ev)
+    merged_flagged = [ev_map[k] for k in sorted(ev_map, key=lambda x: (x[1], x[0]))]
+
+    eac = evaluate_eac(bin_1m_closed, merged_flagged, now_ts, horizon_min=60)
 
     return {
+        "companion_history_file": "history_1m.json",
+        "eac_retained_events": merged_flagged,
         "rolling_24h_spot": rolling_24h,
         "minute_bars_summary": minute_summary,
         "short_tf_flow": short_tf_flow,

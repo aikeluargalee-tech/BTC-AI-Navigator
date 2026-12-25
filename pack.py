@@ -1892,8 +1892,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         )
 
     # ------------------------------------------------------------ 9. INTRADAY & MARKET CONDITIONS (F1-F4, F8-F11)
-    bin_1m_rows = S.get_minute_bars(con, "binance", "BTCUSDT", limit=480)
-    okx_1m_rows = S.get_minute_bars(con, "okx", "BTC-USDT-SWAP", limit=360)
+    bin_1m_rows = S.get_minute_bars(con, "binance", "BTCUSDT", limit=2880)
+    okx_1m_rows = S.get_minute_bars(con, "okx", "BTC-USDT-SWAP", limit=2880)
     okx_t5m = S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "5m")
     okx_t15m = S.get_perp_taker(con, "okx", "BTC-USDT-SWAP", "15m")
     okx_oi5m = [(r[0], r[1], r[2]) for r in con.execute(
@@ -1902,6 +1902,18 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     okx_oi1h = [(r[0], r[1], r[2]) for r in con.execute(
         "SELECT ts, oi_btc, oi_usd FROM open_interest WHERE venue='okx' AND symbol='BTC-USDT-SWAP-1H' ORDER BY ts ASC"
     ).fetchall()]
+    okx_oi4h = [(r[0], r[1], r[2]) for r in con.execute(
+        "SELECT ts, oi_btc, oi_usd FROM open_interest WHERE venue='okx' AND symbol='BTC-USDT-SWAP-4H' ORDER BY ts ASC"
+    ).fetchall()]
+    prior_eac_events = []
+    eac_kv = con.execute("SELECT value FROM meta_kv WHERE key='eac_events'").fetchone()
+    if eac_kv and eac_kv[0]:
+        try:
+            loaded_eac = json.loads(eac_kv[0])
+            if isinstance(loaded_eac, list):
+                prior_eac_events = loaded_eac
+        except Exception:
+            prior_eac_events = []
     b1m_ex = extras.get("binance-1m") or {}
     mc_ex = extras.get("market-conditions") or {}
     cg_global_obj = m_derivs.get("coinglass_btc_global")
@@ -1921,7 +1933,10 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         cg_global_obj,
         now_ts,
         okx_oi_1h=okx_oi1h,
+        okx_oi_4h=okx_oi4h,
+        prior_eac_events=prior_eac_events,
     )
+    eac_events_persist = m_intraday.pop("eac_retained_events", [])
     m_market_conditions = {
         "usdt_peg": mc_ex.get("usdt_peg") or {"status": "UNAVAILABLE", "reason": "USDT/USD ticker not fetched", "venues": {}},
         "news_headlines": mc_ex.get("news_headlines") or [],
@@ -2026,6 +2041,37 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "impact": (m_usd_cal or {}).get("reason") or "upcoming USD macro calendar incomplete or stale",
         })
 
+    # D1: Surface CCAM unassessed windows separately from active alert state (EAC OBSERVATORY_ONLY)
+    ccam_unassessed = [k for k, v in (m_intraday.get("ccam") or {}).items() if v.get("status") == "UNASSESSED"]
+    if ccam_unassessed:
+        status_reasons.append({
+            "code": "CCAM_UNASSESSED",
+            "section": "intraday",
+            "fields": [f"intraday.ccam.{k}" for k in ccam_unassessed],
+            "last_success_ts": (m_intraday.get("rolling_24h_spot") or {}).get("end_ts"),
+            "impact": "missing closed 1m bars in CCAM tail window; unassessed rather than zero",
+        })
+    operating_state = "OBSERVATORY_ONLY" if (m_intraday.get("eac") or {}).get("observatory_only") else "NORMAL"
+    feature_coverage = {
+        "intraday_1m": {
+            "binance_bars": len(bin_1m_rows),
+            "okx_bars": len(okx_1m_rows),
+            "companion_file": "history_1m.json",
+        },
+        "ccam": {k: v.get("status") for k, v in (m_intraday.get("ccam") or {}).items()},
+        "eac": {
+            "status": (m_intraday.get("eac") or {}).get("status"),
+            "observatory_only": bool((m_intraday.get("eac") or {}).get("observatory_only")),
+            "active_events": len((m_intraday.get("eac") or {}).get("events") or []),
+        },
+        "usdt_peg": (m_market_conditions.get("usdt_peg") or {}).get("status"),
+        "news_rss": {
+            "sources_ok": m_market_conditions.get("news_sources_ok") or [],
+            "count": len(m_market_conditions.get("news_headlines") or []),
+        },
+        "usd_calendar": cal_st,
+    }
+
     core_complete = all(s["collection_status"] == "OK" for s in sections_meta)
     full_complete = core_complete and (not gaps_list) and cal_ok
     if all(s["collection_status"] == "MISSING" for s in sections_meta):
@@ -2037,19 +2083,52 @@ def build(con, extras=None, now_ts=None, pack_no=1):
     valid_stamps = [s["stamp"] for s in sections_meta if s["stamp"]]
     newest_ts = max(valid_stamps) if valid_stamps else now_ts
     oldest_ts = min(valid_stamps) if valid_stamps else now_ts
-    all_obs_stamps = list(valid_stamps)
-    for t_cand in (
-        (m_spot_flow.get("ts")),
-        (m_derivs.get("ts")),
-        ((m_derivs.get("coinglass_btc_global") or {}).get("ts")),
-        (m_onchain.get("price_ts")),
-        (m_onchain.get("algoros_ts")),
-        ((m_network or {}).get("ts")),
+
+    # D2: True min/max observation timestamps across ALL metric groups (clamped <= now_ts)
+    obs_pairs = [(int(s["stamp"]), f"section:{s['id']}") for s in sections_meta if s.get("stamp")]
+    for lbl, t_cand in (
+        ("spot_flow", m_spot_flow.get("ts")),
+        ("derivs", m_derivs.get("ts")),
+        ("derivs.coinglass_btc_global", (m_derivs.get("coinglass_btc_global") or {}).get("ts")),
+        ("onchain.price", m_onchain.get("price_ts")),
+        ("onchain.mvrv", m_onchain.get("mvrv_ts")),
+        ("onchain.algoros", m_onchain.get("algoros_ts")),
+        ("onchain.exchange_netflow", m_onchain.get("exchange_netflow_ts")),
+        ("onchain.kote_daily", m_onchain.get("kote_daily_ts")),
+        ("flows.etf", (m_flows.get("us_spot_etf_netflow_usd") or {}).get("ts")),
+        ("flows.stablecoin", (m_flows.get("stablecoin_pegged_usd") or {}).get("ts")),
+        ("macro.us10y", (m_macro.get("us10y") or {}).get("ts")),
+        ("macro.real10y", (m_macro.get("real10y") or {}).get("ts")),
+        ("macro.dxy", (m_macro.get("dxy") or {}).get("ts")),
+        ("macro.vix", (m_macro.get("vix") or {}).get("ts")),
+        ("macro.spx", (m_macro.get("spx") or {}).get("ts")),
+        ("macro.walcl", (m_macro.get("liquidity_and_credit") or {}).get("walcl_ts")),
+        ("macro.tga", (m_macro.get("liquidity_and_credit") or {}).get("tga_ts")),
+        ("macro.rrp", (m_macro.get("liquidity_and_credit") or {}).get("rrp_ts")),
+        ("macro.hy_oas", (m_macro.get("liquidity_and_credit") or {}).get("hy_oas_ts")),
+        ("macro.ecb_dfr", (m_macro.get("liquidity_and_credit") or {}).get("ecb_dfr_ts")),
+        ("macro.fed_target", (m_macro.get("policy_and_inflation") or {}).get("fed_target_ts")),
+        ("macro.cpi_headline", ((m_macro.get("policy_and_inflation") or {}).get("cpi_headline") or {}).get("ts")),
+        ("macro.pce_headline", ((m_macro.get("policy_and_inflation") or {}).get("pce_headline") or {}).get("ts")),
+        ("macro.pce_core", ((m_macro.get("policy_and_inflation") or {}).get("pce_core") or {}).get("ts")),
+        ("macro.fear_greed", (m_macro.get("fear_greed") or {}).get("ts")),
+        ("macro.cycle", m_macro.get("cycle_ts")),
+        ("network", (m_network or {}).get("ts")),
+        ("intraday.rolling_24h_spot", (m_intraday.get("rolling_24h_spot") or {}).get("end_ts")),
     ):
-        if t_cand:
-            all_obs_stamps.append(int(t_cand))
-    true_oldest_ts = min(all_obs_stamps) if all_obs_stamps else oldest_ts
-    true_newest_ts = max(all_obs_stamps) if all_obs_stamps else newest_ts
+        if t_cand and 0 < int(t_cand) <= now_ts:
+            obs_pairs.append((int(t_cand), lbl))
+    for vn, vd in ((m_market_conditions.get("usdt_peg") or {}).get("venues") or {}).items():
+        vt = (vd or {}).get("ts")
+        if vt and 0 < int(vt) <= now_ts:
+            obs_pairs.append((int(vt), f"market_conditions.usdt_peg.{vn}"))
+
+    if obs_pairs:
+        true_oldest_ts, oldest_obs_source = min(obs_pairs, key=lambda x: x[0])
+        true_newest_ts, newest_obs_source = max(obs_pairs, key=lambda x: x[0])
+    else:
+        true_oldest_ts, oldest_obs_source = oldest_ts, None
+        true_newest_ts, newest_obs_source = newest_ts, None
     built_str = dual(now_ts)
 
     # D4: Exact closed-1H 24h interval change separate from snapshot-to-snapshot delta
@@ -2064,9 +2143,12 @@ def build(con, extras=None, now_ts=None, pack_no=1):
             "spot_cvd_btc": m_spot_flow["spot_cvd_btc"]["24h"],
         }
     if isinstance(m_delta, dict):
+        elapsed_sec = int(now_ts - int(m_delta["ref_ts"])) if m_delta.get("ref_ts") is not None else None
         hrs_d = m_delta.get("hours_ago")
-        m_delta["exact_24h_match"] = bool(hrs_d is not None and abs(float(hrs_d) - 24.0) <= 1.0)
-        m_delta["elapsed_label"] = f"{hrs_d:.1f}h snapshot delta" if hrs_d is not None else "unknown"
+        m_delta["elapsed_sec"] = elapsed_sec
+        m_delta["exact_24h_match"] = bool(elapsed_sec is not None and elapsed_sec == 86400)
+        m_delta["within_1h_tolerance"] = bool(elapsed_sec is not None and abs(elapsed_sec - 86400) <= 3600)
+        m_delta["elapsed_label"] = f"{hrs_d:.1f}h snapshot delta ({elapsed_sec}s)" if (hrs_d is not None and elapsed_sec is not None) else "unknown"
 
     # D3: Compact source registry separating USD vs USDT and documenting formulas/cadence
     source_registry = [
@@ -2112,6 +2194,10 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         else "kote UNAVAILABLE — key missing or feed stale"
     )
     flags_with_gaps = list(flags) + [f"Gaps: {', '.join(gaps_list)}" if gaps_list else "Gaps: none"]
+    ccam_flag_s = " · ".join(f"{k.upper()}={v.get('status')}" for k, v in (m_intraday.get("ccam") or {}).items())
+    flags_with_gaps.append(
+        f"Operating state: {operating_state} (EAC={(m_intraday.get('eac') or {}).get('status')}) · CCAM coverage: {ccam_flag_s}"
+    )
     if status_reasons:
         flags_with_gaps.append("Status reasons: " + "; ".join(f"{r['code']}({r['section']})" for r in status_reasons))
 
@@ -2156,13 +2242,19 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "as_of_ts": oldest_ts,
         "newest_ts": newest_ts,
         "oldest_obs_ts": true_oldest_ts,
+        "oldest_obs_source": oldest_obs_source,
         "newest_obs_ts": true_newest_ts,
+        "newest_obs_source": newest_obs_source,
+        "section_stamp_range": {"oldest_ts": oldest_ts, "newest_ts": newest_ts},
+        "observation_time_range": {"oldest_ts": true_oldest_ts, "oldest_source": oldest_obs_source, "newest_ts": true_newest_ts, "newest_source": newest_obs_source},
         "analysis_cutoff_ts": now_ts,
         "bar_timing_note": "open_ts stored in closed bar objects; close_ts = open_ts + interval_sec",
         "complete": full_complete,
         "core_complete": core_complete,
         "full_complete": full_complete,
         "hub_status": hub_status,
+        "operating_state": operating_state,
+        "feature_coverage": feature_coverage,
         "status_reasons": status_reasons,
         "build_cadence": m_cadence,
         "source_registry": source_registry,
@@ -2194,6 +2286,8 @@ def build(con, extras=None, now_ts=None, pack_no=1):
         "core_complete": core_complete,
         "full_complete": full_complete,
         "hub_status": hub_status,
+        "operating_state": operating_state,
+        "eac_events_persist": eac_events_persist,
         "build_cadence": m_cadence,
         "sections": sections_meta,
         "flags": flags_with_gaps,

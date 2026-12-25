@@ -1987,8 +1987,8 @@ def mempool_and_tip_canary(con):
 
 # ---------------------------------------------------------------- 9. INTRADAY 1M + ROLLING 24H + USDT PEG + NEWS (F1/F2/F11)
 
-def binance_intraday_1m(con, limit=360):
-    """Collect closed Binance Vision 1m BTCUSDT spot bars (w/ taker buy + trade count) and rolling 24hr ticker."""
+def binance_intraday_1m(con, limit=1000):
+    """Collect closed Binance Vision 1m BTCUSDT spot bars (w/ taker buy + trade count), 1D CCAM backfill, and rolling 24hr ticker."""
     from store import put_minute_bars
     now_s = int(time.time())
     now_ms = now_s * 1000
@@ -1997,10 +1997,9 @@ def binance_intraday_1m(con, limit=360):
     stamp = 0
     rows_n = 0
 
-    try:
-        d = _get(f"https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&limit={int(limit)}")
-        rows = []
-        for k in d:
+    def _parse_bin_1m(raw_list):
+        parsed = []
+        for k in raw_list or []:
             open_ms = int(k[0])
             close_ms = int(k[6])
             if close_ms > now_ms:
@@ -2008,12 +2007,17 @@ def binance_intraday_1m(con, limit=360):
             ts_s = open_ms // 1000
             if ts_s % 60 != 0:
                 continue
-            rows.append((
+            parsed.append((
                 ts_s,
                 float(k[1]), float(k[2]), float(k[3]), float(k[4]),
                 float(k[5]), float(k[7]), float(k[9]), int(k[8]),
             ))
-        rows.sort()
+        parsed.sort()
+        return parsed
+
+    try:
+        d = _get(f"https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&limit={int(limit)}")
+        rows = _parse_bin_1m(d)
         if rows:
             put_minute_bars(con, "binance", "BTCUSDT", rows)
             rows_n = len(rows)
@@ -2022,6 +2026,26 @@ def binance_intraday_1m(con, limit=360):
             extra["last_1m_ts"] = stamp
     except Exception as e:
         notes.append(f"1m: {type(e).__name__}")
+
+    # F9: Ensure exact 1D CCAM tail (144m) + preceding baseline (144m) = 288 closed 1m bars exist
+    try:
+        day_close = (now_s // 86400) * 86400
+        win_start = day_close - 288 * 60
+        have_n = con.execute(
+            "SELECT COUNT(*) FROM minute_bars WHERE venue='binance' AND symbol='BTCUSDT' AND ts >= ? AND ts < ?",
+            (win_start, day_close),
+        ).fetchone()[0]
+        if have_n < 288:
+            bf_url = (
+                "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m"
+                f"&startTime={win_start * 1000}&endTime={day_close * 1000 - 1}&limit=500"
+            )
+            bf_rows = _parse_bin_1m(_get(bf_url))
+            if bf_rows:
+                put_minute_bars(con, "binance", "BTCUSDT", bf_rows)
+                extra["ccam_1d_backfilled"] = len(bf_rows)
+    except Exception as e:
+        notes.append(f"1m-1d-backfill: {type(e).__name__}")
 
     try:
         t24 = _get("https://data-api.binance.vision/api/v3/ticker/24hr?symbol=BTCUSDT")

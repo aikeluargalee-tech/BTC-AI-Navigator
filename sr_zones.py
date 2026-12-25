@@ -460,7 +460,15 @@ def build_priority_zone_tests(sr_zones_result, h1_closed, pre_bars=3, post_bars=
                 tbv = float(b[7]) if len(b) >= 8 else 0.0
                 delta = (2.0 * tbv - v) if tbv > 0 else None
                 z_lo, z_hi = float(z["lo"]), float(z["hi"])
-                wick_only = bool((l <= z_hi and h >= z_lo) and (c > z_hi or c < z_lo))
+                body_lo, body_hi = min(o, c), max(o, c)
+                if z_lo <= c <= z_hi:
+                    wvc = "close_inside"
+                elif body_lo <= z_hi and body_hi >= z_lo:
+                    wvc = "body_cross"
+                elif l <= z_hi and h >= z_lo:
+                    wvc = "wick_only"
+                else:
+                    wvc = "clear"
                 candles.append({
                     "ts": ts_b,
                     "utc": _utc_str(ts_b),
@@ -471,7 +479,7 @@ def build_priority_zone_tests(sr_zones_result, h1_closed, pre_bars=3, post_bars=
                     "c": round(c, 2),
                     "vol_btc": round(v, 3),
                     "delta_btc": round(delta, 3) if delta is not None else None,
-                    "wick_vs_close": "wick_only" if wick_only else ("close_inside" if z_lo <= c <= z_hi else "clear"),
+                    "wick_vs_close": wvc,
                 })
         out.append({
             "zone_id": z["zone_id"],

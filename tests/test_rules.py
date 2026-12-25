@@ -1362,6 +1362,124 @@ def test_b5_ath_drawdown_window_scope():
     assert dd["drawdown_from_peak_high_pct"] == -20.0 and dd["recovered"] is False
 
 
+def test_d1_d2_d4_audit_fixes():
+    """D1/D2/D4: exact_24h_match strictly 86400s, true oldest/newest obs spans WALCL/TGA & peg, D1 separates alerts from failures."""
+    import pack as _pack
+    import store as _store
+
+    with tempfile.TemporaryDirectory() as td:
+        con = _store.connect(str(pathlib.Path(td) / "t.db"))
+        now_s = 1798186039  # 2026-12-25 08:07:19 UTC
+        t_d1 = (now_s // 86400) * 86400 - 86400
+        t_walcl = now_s - 9 * 86400
+        _store.put_klines(con, "binance", "BTCUSDT", "1Dutc", [(t_d1 - i * 86400, 49000.0, 50000.0, 48000.0, 49500.0, 100.0, 4950000.0, 55.0) for i in range(40)][::-1])
+        _store.put_klines(con, "binance", "BTCUSDT", "1H", [(t_d1 + 86400 + i * 3600, 49500.0, 49800.0, 49400.0, 49600.0, 10.0, 496000.0, 6.0) for i in range(8)])
+        _store.put_macro(con, "WALCL", [(t_walcl, 6_800_000.0)])
+        _store.put_macro(con, "YF_DXY", [(t_d1, 104.5)])
+        # Prior snapshot 85,891s ago (NOT exact 86,400s!)
+        _store.put_snapshot(con, now_s - 85891, {"spot": 48000.0})
+        extras = {
+            "live-spot": {"ts": now_s - 8, "prices": {"binance": 49600.0, "coinbase": 49580.0}},
+            "market-conditions": {
+                "usdt_peg": {"status": "OK", "threshold_bps": 25.0, "venues": {"coinbase": {"price": 0.9994, "deviation_bps": -6.0, "ts": now_s - 2}}},
+                "news_headlines": [],
+                "news_sources_ok": [],
+            },
+        }
+        md, meta = _pack.build(con, extras=extras, now_ts=now_s, pack_no=1)
+        m = meta["metrics"]
+        con.close()
+
+        # D4: 85,891s is within 1h tolerance, NOT an exact 24h match
+        assert m["delta_24h"]["elapsed_sec"] == 85891
+        assert m["delta_24h"]["exact_24h_match"] is False
+        assert m["delta_24h"]["within_1h_tolerance"] is True
+
+        # D2: oldest_obs_ts captures WALCL (9d ago), newest_obs_ts captures USDT peg (now-2)
+        assert m["oldest_obs_ts"] == t_walcl and m["oldest_obs_source"] == "macro.walcl"
+        assert m["newest_obs_ts"] == now_s - 2 and "usdt_peg" in m["newest_obs_source"]
+
+        # D1: CCAM_UNASSESSED surfaced in status_reasons + operating_state/feature_coverage exported
+        assert m["operating_state"] in ("NORMAL", "OBSERVATORY_ONLY")
+        assert any(r["code"] == "CCAM_UNASSESSED" for r in m["status_reasons"])
+        assert "Operating state:" in md and "CCAM coverage:" in md
+
+
+def test_f2_okx_null_trades_and_edge_vs_internal_gap():
+    """F2: OKX minute bars export trades=None (never 0); edge-partial vs internal-gap classified cleanly."""
+    import intraday as _iday
+
+    base = 1798185600  # 2026-12-25 08:00 UTC
+    # Start 1 minute late (base + 60) -> leading bucket [08:00, 08:03) misses 08:00 (< first_retained = edge trim)
+    rows = [(base + i * 60, 50000.0, 50010.0, 49990.0, 50005.0, 10.0, 500000.0, 0.0, 0) for i in range(1, 6)]
+    b3, c3 = _iday.aggregate_1m_bars(rows, 3, end_ts=base + 6 * 60)
+    assert len(b3) == 1 and c3["dropped_edge_partial"] == 1 and c3["dropped_internal_gap"] == 0 and c3["status"] == "complete"
+
+    s_okx = _iday._bar_flow_summary(rows, 60, has_taker=False, has_trades=False)
+    assert s_okx["trades"] is None and "UNAVAILABLE" in s_okx["trades_reason"]
+
+    # Internal gap (missing base + 120 inside [base, base + 180)) -> dropped_internal_gap == 1
+    rows_gap = [(base + i * 60, 50000.0, 50010.0, 49990.0, 50005.0, 10.0, 500000.0, 5.0, 10) for i in (0, 1, 3, 4, 5)]
+    _, c3_g = _iday.aggregate_1m_bars(rows_gap, 3, end_ts=base + 6 * 60)
+    assert c3_g["dropped_internal_gap"] == 1 and c3_g["status"] == "partial"
+
+
+def test_f4_oi_endpoints_and_pct_reconciliation():
+    """F4: Matched positioning table exposes start/end OI BTC & timestamps matching pct formula exactly."""
+    import intraday as _iday
+
+    base = 1798182000  # aligned 1H UTC
+    now_s = base + 2 * 3600 + 60
+    oi5 = [(base + 2 * 3600 - (4 - i) * 300, 34000.0 + i * 50.0, (34000.0 + i * 50.0) * 50000.0) for i in range(4)]
+    oi1h = [(base, 33900.0, 33900.0 * 49800.0), (base + 3600, 34150.0, 34150.0 * 50000.0)]
+    bundle = _iday.build_intraday_bundle([], [], [], [], oi5, {}, None, [], [], {}, {}, {"ts": now_s - 30, "btc_liq_longs_24h_usd": 1e7, "btc_liq_shorts_24h_usd": 2e7}, now_s, okx_oi_1h=oi1h)
+    w = bundle["matched_positioning_table"]["windows"]
+    for wk in ("15m", "1h"):
+        r = w[wk]
+        exp_pct = round((r["oi_end_btc"] - r["oi_start_btc"]) / r["oi_start_btc"] * 100.0, 3)
+        assert r["oi_delta_pct"] == exp_pct
+        assert r["oi_start_ts"] is not None and r["oi_end_ts"] is not None and r["oi_pct_formula"]
+    assert w["24h"]["liq_as_of_ts"] == now_s - 30 and w["24h"]["liq_window_type"] == "rolling_24h_live_snapshot"
+
+
+def test_f10_eac_0800_utc_60m_replay_and_overlap_persistence():
+    """F10: Full 60m EAC replay 08:00..08:59 UTC excludes 09:00 bar, survives restart, and keeps overlapping closes."""
+    import intraday as _iday
+
+    anchor = 1798185600  # 2026-12-25 08:00:00 UTC
+    end_excl = anchor + 3600  # 2026-12-25 09:00:00 UTC
+    bars_60 = [(anchor + i * 60, 49836.98, 49900.0, 49800.0, 49890.0, 10.0, 498900.0, 6.0, 50) for i in range(60)]
+    # Add an extra 09:00 UTC bar with extreme move to prove it MUST be excluded from the 08:00 event!
+    bar_0900 = (end_excl, 49890.0, 60000.0, 49890.0, 59999.0, 9999.0, 5e8, 9999.0, 99999)
+    prior_ev = [{"timeframe": "4h", "anchor_close_ts": anchor, "anchor_close_price": 49836.98, "tail_return_pct": 0.4297, "anomalies": ["close_window_volume_spike"]}]
+    overlap_ev = {"timeframe": "1h", "anchor_close_ts": anchor, "anchor_close_price": 49836.98, "tail_return_pct": 0.55, "anomalies": ["close_window_price_move"]}
+
+    bundle = _iday.build_intraday_bundle(bars_60 + [bar_0900], [], [], [], [], {}, None, [], [], {}, {}, None, end_excl + 120, prior_eac_events=prior_ev + [overlap_ev])
+    eac = bundle["eac"]
+    assert eac["status"] == "RESOLVED" and eac["observatory_only"] is False
+    assert len(eac["events"]) == 2  # both 4h and overlapping 1h retained across restart
+    ev4 = next(e for e in eac["events"] if e["timeframe"] == "4h")
+    assert ev4["covered_minutes"] == 60 and ev4["window_end_exclusive_ts"] == end_excl
+    # Return must reflect 08:59 close (49890.0), NOT 09:00 spike (59999.0)!
+    assert abs(ev4["post_return_pct"] - round((49890.0 / 49836.98 - 1.0) * 100.0, 4)) < 1e-4
+
+
+def test_sr_zones_body_cross_vs_wick_only():
+    """T3 bonus fix: Candle opening below zone and closing above zone is labeled body_cross, not wick_only."""
+    import sr_zones as _SRZ
+
+    base = 1798174800  # 2026-12-25 05:00 UTC
+    # Zone at 49,588; candle opens 49,351.38 and closes 49,697.45 -> body_cross
+    h1 = [(base, 49351.38, 49720.0, 49320.0, 49697.45, 500.0, 2.48e7, 270.0)]
+    fake_sr = {
+        "above": [], "inside": [],
+        "below": [{"zone_id": "z1", "side": "below", "lo": 49588.0, "hi": 49588.0, "ready_ts": base - 3600,
+                   "interaction": {"latest_state": "crossing", "last_event_ts": base, "visits": 1, "wick_rejections": 0, "confirmed_breaches": 0, "failed_breaches": 0, "retests": 0}}],
+    }
+    zt = _SRZ.build_priority_zone_tests(fake_sr, h1, pre_bars=0, post_bars=0)
+    assert zt[0]["candles"][0]["wick_vs_close"] == "body_cross"
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

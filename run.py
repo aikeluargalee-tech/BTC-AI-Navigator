@@ -160,7 +160,7 @@ def main():
         "built_ts": now_ts,
         "columns": ["open_ts", "o", "h", "l", "c", "v", "qv", "tbv", "trades"],
         "binance_btcusdt_spot_1m": [list(r) for r in store.get_minute_bars(con, "binance", "BTCUSDT", limit=2880) if int(r[0]) + 60 <= now_ts],
-        "okx_btcusdt_swap_1m": [list(r) for r in store.get_minute_bars(con, "okx", "BTC-USDT-SWAP", limit=2880) if int(r[0]) + 60 <= now_ts],
+        "okx_btcusdt_swap_1m": [list(r[:8]) + [None] for r in store.get_minute_bars(con, "okx", "BTC-USDT-SWAP", limit=2880) if int(r[0]) + 60 <= now_ts],
     }
     (ROOT / "history_1m.json").write_text(json.dumps(hist_1m, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8")
 
@@ -168,6 +168,12 @@ def main():
         store.set_pack_no(con, pack_no)
         if meta.get("snapshot"):
             store.put_snapshot(con, now_ts, meta["snapshot"])
+        if meta.get("eac_events_persist") is not None:
+            con.execute(
+                "INSERT OR REPLACE INTO meta_kv VALUES ('eac_events', ?)",
+                (json.dumps(meta["eac_events_persist"], separators=(",", ":")),),
+            )
+            con.commit()
         store.record_build(con, now_ts, "COMPLETE" if meta["complete"] else "PARTIAL", len(combined_md), f"pack {pack_no}")
     con.close()
 
