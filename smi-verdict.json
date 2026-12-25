@@ -6,18 +6,18 @@
     "rule_version": "1.0.0",
     "prompt_version": "1.0",
     "validation_mode": "observation_validation",
-    "code_rev": "10815f9",
+    "code_rev": "5fa5578",
     "run_type": "live",
-    "pack_no": 117,
+    "pack_no": 118,
     "packet_schema_version": "1.0",
-    "built_ts": 1798197879,
-    "built_utc": "2026-12-25 11:24:39 UTC",
-    "built_myt": "2026-12-25 19:24:39 MYT",
-    "analysis_cutoff_ts": 1798197879,
-    "cutoff_utc": "2026-12-25 11:24:39 UTC",
-    "cutoff_myt": "2026-12-25 19:24:39 MYT",
-    "cutoff_display": "2026-12-25 11:24:39 UTC / 2026-12-25 19:24:39 MYT (UTC+8)",
-    "input_sha256": "b7d83304449c016d0a0c6e01c0b10eb77b725ed2cdbd0fd615bdd02c62f53db5",
+    "built_ts": 1798200137,
+    "built_utc": "2026-12-25 12:02:17 UTC",
+    "built_myt": "2026-12-25 20:02:17 MYT",
+    "analysis_cutoff_ts": 1798200137,
+    "cutoff_utc": "2026-12-25 12:02:17 UTC",
+    "cutoff_myt": "2026-12-25 20:02:17 MYT",
+    "cutoff_display": "2026-12-25 12:02:17 UTC / 2026-12-25 20:02:17 MYT (UTC+8)",
+    "input_sha256": "367185aeb84a683de181221353cff3cb94b1a7dcdd4e41dbbfed5221967acba9",
     "prompt_sha256": "99ed5983ff22ce37cc75ec29931c8b2d967f5f4a8967f0b7c7474d996376f20e",
     "timezone_display": "UTC / MYT (UTC+8)"
   },
@@ -34,7 +34,7 @@
         "fields": [
           "macro.usd_calendar"
         ],
-        "last_success_ts": 1798197874,
+        "last_success_ts": 1798200109,
         "impact": "ending week complete; ForexFactory nextweek feed unavailable (404)"
       }
     ],
@@ -45,71 +45,74 @@
       "per_fund_etf_reporters_unavailable",
       "macro_consensus_and_cme_fedwatch_unavailable",
       "sub_24h_realized_btc_liquidations_unavailable",
-      "l2_book_dynamics_time_sequence_unavailable",
-      "oi_price_misaligned:15m,4h,24h"
+      "l2_book_dynamics_time_sequence_unavailable"
     ],
-    "fresh_until_ts": 1798198779,
-    "valid_until_ts": 1798205079,
+    "fresh_until_ts": 1798201037,
+    "valid_until_ts": 1798207337,
     "fresh_max_age_s": 900,
     "structure_max_age_s": 7200,
     "per_input_expiry": {
       "spot_quote": {
-        "obs_ts": 1798197867,
-        "expires_ts": 1798198767,
+        "obs_ts": 1798200104,
+        "expires_ts": 1798201004,
         "max_age_s": 900
       },
       "crash_1m": {
-        "obs_ts": 1798197840,
-        "expires_ts": 1798197960,
+        "obs_ts": 1798200060,
+        "expires_ts": 1798200180,
         "max_age_s": 120
       },
       "crash_3m": {
-        "obs_ts": 1798197840,
-        "expires_ts": 1798198200,
+        "obs_ts": 1798200000,
+        "expires_ts": 1798200360,
         "max_age_s": 360
       },
       "crash_5m": {
-        "obs_ts": 1798197600,
-        "expires_ts": 1798198200,
+        "obs_ts": 1798200000,
+        "expires_ts": 1798200600,
         "max_age_s": 600
       },
       "crash_15m": {
-        "obs_ts": 1798197300,
-        "expires_ts": 1798199100,
+        "obs_ts": 1798200000,
+        "expires_ts": 1798201800,
         "max_age_s": 1800
       }
     }
   },
   "safety": {
-    "gate": "CLEAR",
-    "reason_codes": [],
-    "upstream_operating_state": "NORMAL",
+    "gate": "OBSERVATORY_ONLY",
+    "reason_codes": [
+      "upstream_observatory_only",
+      "eac_unresolved:1h",
+      "upstream_eac_observatory_only"
+    ],
+    "upstream_operating_state": "OBSERVATORY_ONLY",
     "ccam": {
       "1h": {
-        "status": "NORMAL",
-        "affected_close_ts": 1798196400,
-        "affected_close_utc": "2026-12-25 11:00:00 UTC",
-        "affected_close_myt": "2026-12-25 19:00:00 MYT",
+        "status": "ANOMALY_FLAGGED",
+        "affected_close_ts": 1798200000,
+        "affected_close_utc": "2026-12-25 12:00:00 UTC",
+        "affected_close_myt": "2026-12-25 20:00:00 MYT",
         "covered_minutes": 6,
         "window_minutes": 6,
         "missing_minutes": 0,
-        "tail_return_pct": -0.2815,
-        "relative_volume": 0.78,
-        "anomalies": []
+        "tail_return_pct": -0.0276,
+        "relative_volume": 0.32,
+        "anomalies": [
+          "close_window_aggressive_selling"
+        ]
       },
       "4h": {
-        "status": "ANOMALY_FLAGGED",
-        "affected_close_ts": 1798185600,
-        "affected_close_utc": "2026-12-25 08:00:00 UTC",
-        "affected_close_myt": "2026-12-25 16:00:00 MYT",
+        "status": "NORMAL",
+        "affected_close_ts": 1798200000,
+        "affected_close_utc": "2026-12-25 12:00:00 UTC",
+        "affected_close_myt": "2026-12-25 20:00:00 MYT",
         "covered_minutes": 24,
         "window_minutes": 24,
         "missing_minutes": 0,
-        "tail_return_pct": 0.4297,
-        "relative_volume": 3.83,
-        "anomalies": [
-          "close_window_volume_spike"
-        ]
+        "tail_return_pct": 0.2047,
+        "relative_volume": 0.82,
+        "anomalies": []
       },
       "1d": {
         "status": "ANOMALY_FLAGGED",
@@ -126,8 +129,30 @@
         ]
       }
     },
-    "eac_status": "RESOLVED",
-    "eac_pending_events": [],
+    "eac_status": "OBSERVATORY_ONLY",
+    "eac_pending_events": [
+      {
+        "timeframe": "1h",
+        "anchor_close_ts": 1798200000,
+        "anchor_close_utc": "2026-12-25 12:00:00 UTC",
+        "anchor_close_myt": "2026-12-25 20:00:00 MYT",
+        "window_start_ts": 1798200000,
+        "window_end_exclusive_ts": 1798203600,
+        "window_end_exclusive_utc": "2026-12-25 13:00:00 UTC",
+        "window_end_exclusive_myt": "2026-12-25 21:00:00 MYT",
+        "anchor_price": 50343.18,
+        "state": "UNRESOLVED_GAP",
+        "outcome": "pending",
+        "elapsed_minutes": 2,
+        "covered_minutes": 1,
+        "missing_minutes": 1,
+        "post_return_pct": -0.0176,
+        "post_cvd_btc": -2.1636,
+        "anomalies": [
+          "close_window_aggressive_selling"
+        ]
+      }
+    ],
     "eac_resolved_events": [
       {
         "timeframe": "1d",
@@ -193,32 +218,32 @@
         ]
       }
     ],
-    "earliest_reassessment_ts": null,
-    "earliest_reassessment_display": null,
+    "earliest_reassessment_ts": 1798203600,
+    "earliest_reassessment_display": "2026-12-25 13:00:00 UTC / 2026-12-25 21:00:00 MYT (UTC+8)",
     "usdt_peg_status": "OK",
     "venue_disruption_detected": false
   },
   "summary": {
-    "one_liner": "Daily bias downward (4H mixed / transition); BTCUSDT 50,252.85 (24H 48,155.23–50,704.68). 1D close (49,212.94) is above EMA21 (48,762.95) while 15m showed aggressive selling.",
-    "spot_ref_usd": 50252.85,
-    "spot_ts": 1798197867,
-    "spot_utc": "2026-12-25 11:24:27 UTC",
-    "spot_myt": "2026-12-25 19:24:27 MYT",
+    "one_liner": "Daily bias downward (4H mixed / transition); BTCUSDT 50,348.03 (24H 48,155.23–50,704.68). 1D close (49,212.94) is above EMA21 (48,762.95) while 3m, 5m showed aggressive selling.",
+    "spot_ref_usd": 50348.03,
+    "spot_ts": 1798200104,
+    "spot_utc": "2026-12-25 12:01:44 UTC",
+    "spot_myt": "2026-12-25 20:01:44 MYT",
     "rolling_24h_low": 48155.23,
     "rolling_24h_high": 50704.68,
-    "rolling_24h_end_ts": 1798197876,
-    "rolling_24h_last_price": 50255.33,
+    "rolling_24h_end_ts": 1798200111,
+    "rolling_24h_last_price": 50339.41,
     "daily_bias": "Downward",
     "h4_bias": "Mixed / Transition",
     "immediate_risk_level": "Early warning",
-    "immediate_risk_note": "Overlapping 15m aggressive-selling flags count as one early-warning family. Crash unconfirmed.",
-    "strongest_counterpoint": "24H Spot CVD is +2,500.25 BTC and 1D close held above EMA21 48,762.95.",
-    "next_check": "Next closed 1H candle vs. [49,964.84, 50,261.71]."
+    "immediate_risk_note": "Overlapping 3m, 5m aggressive-selling flags count as one early-warning family. Crash unconfirmed.",
+    "strongest_counterpoint": "24H Spot CVD is +2,357.04 BTC and 1D close held above EMA21 48,762.95.",
+    "next_check": "Next packet after 2026-12-25 13:00:00 UTC / 2026-12-25 21:00:00 MYT (UTC+8) to verify pending EAC window (clock alone cannot unlock)."
   },
   "risks": {
     "spot_demand": {
       "level": "Moderate",
-      "support": "24H Binance Spot CVD +2,500.25 BTC.",
+      "support": "24H Binance Spot CVD +2,357.04 BTC.",
       "counterpoint": "30D Spot CVD remains -4,046.27 BTC.",
       "evidence_ids": [
         "ev_01"
@@ -226,15 +251,15 @@
     },
     "leverage_dependence": {
       "level": "Elevated",
-      "support": "OKX 24H OI change +4.718% (aligned 4H series).",
-      "counterpoint": "OKX 90D funding percentile is 34.1/100 (not overheated).",
+      "support": "OKX 24H OI change +5.541% (aligned 4H series).",
+      "counterpoint": "OKX 90D funding percentile is 32.2/100 (not overheated).",
       "evidence_ids": [
         "ev_20"
       ]
     },
     "distribution": {
       "level": "Early warning",
-      "support": "Aggressive selling flags active on 15m.",
+      "support": "Aggressive selling flags active on 3m, 5m.",
       "counterpoint": "Kote 7D exchange netflow is -138,112.68 BTC (T-1 daily context).",
       "evidence_ids": [
         "ev_08",
@@ -258,7 +283,7 @@
     },
     "bear_trap": {
       "level": "Low",
-      "support": "Negative/low funding percentile (34.1/100) raises short-squeeze sensitivity.",
+      "support": "Negative/low funding percentile (32.2/100) raises short-squeeze sensitivity.",
       "counterpoint": "20D US Spot ETF netflow remains -2.41B USD.",
       "evidence_ids": [
         "ev_20"
@@ -266,7 +291,7 @@
     },
     "crash_risk": {
       "level": "Early warning",
-      "support": "Overlapping 15m aggressive-selling flags count as one early-warning family. Crash unconfirmed.",
+      "support": "Overlapping 3m, 5m aggressive-selling flags count as one early-warning family. Crash unconfirmed.",
       "counterpoint": "No confirmed multi-bar support breakdown with ATR expansion + long liquidation cascade.",
       "evidence_ids": [
         "ev_08",
@@ -293,7 +318,7 @@
     },
     "venue_integrity": {
       "level": "OK",
-      "support": "Cross-venue spread 0.0576% (disruption=False).",
+      "support": "Cross-venue spread 0.0562% (disruption=False).",
       "counterpoint": "Snapshot check only; continuous monitoring not provided.",
       "evidence_ids": [
         "ev_07"
@@ -303,9 +328,13 @@
   "positions": {
     "holding_btc": {
       "raw_state": "No setup",
-      "display_state": "No setup",
-      "blocked_by_safety": false,
-      "block_reasons": [],
+      "display_state": "Blocked · Observatory only",
+      "blocked_by_safety": true,
+      "block_reasons": [
+        "upstream_observatory_only",
+        "eac_unresolved:1h",
+        "upstream_eac_observatory_only"
+      ],
       "met": [],
       "pending": [],
       "cancelled_by": [],
@@ -328,48 +357,44 @@
         "heuristic_tag": "unvalidated_heuristic",
         "detail": "Observed candle touches on support [49,964.84, 49,964.84] with no qualifying 2-bar break sequence."
       },
-      "next_observation": "Monitor closed 1H acceptance relative to support [49,964.84, 49,964.84]."
+      "next_observation": "Fresh packet verifying remaining EAC minutes (earliest 2026-12-25 13:00:00 UTC / 2026-12-25 21:00:00 MYT (UTC+8))."
     },
     "waiting_usdt": {
-      "raw_state": "Inconclusive",
-      "display_state": "Inconclusive",
-      "blocked_by_safety": false,
-      "block_reasons": [],
-      "met": [
-        "Two consecutive closed 1H bars held beyond resistance [50,261.71, 50,261.71] (50,374.99, 50,419.23).",
-        "Retest held: bar 2 low 50,260.00 touched resistance edge 50,261.71 and closed above.",
-        "2-bar cumulative Binance spot delta aligned: +164.12 BTC (d1=-18.27, d2=+182.39; cap=25% unvalidated_heuristic)."
+      "raw_state": "No setup",
+      "display_state": "Blocked · Observatory only",
+      "blocked_by_safety": true,
+      "block_reasons": [
+        "upstream_observatory_only",
+        "eac_unresolved:1h",
+        "upstream_eac_observatory_only"
       ],
+      "met": [],
       "pending": [
-        "Current spot quote 50,252.85 moved back inside/opposite [50,261.71, 50,261.71]; awaiting next 1H close."
+        "No closed 1H interaction candles touching resistance [50,500.00, 50,500.00]."
       ],
       "cancelled_by": [],
       "sequence": {
         "role": "resistance",
-        "zone_id": "739fcf45d05143a1",
-        "lo": 50261.71,
-        "hi": 50261.71,
-        "zone_ready_ts": 1798185600,
-        "pre_event_readiness": "verified",
-        "state": "Inconclusive",
-        "met": [
-          "Two consecutive closed 1H bars held beyond resistance [50,261.71, 50,261.71] (50,374.99, 50,419.23).",
-          "Retest held: bar 2 low 50,260.00 touched resistance edge 50,261.71 and closed above.",
-          "2-bar cumulative Binance spot delta aligned: +164.12 BTC (d1=-18.27, d2=+182.39; cap=25% unvalidated_heuristic)."
-        ],
+        "zone_id": "f9886eeda125539c",
+        "lo": 50500.0,
+        "hi": 50500.0,
+        "zone_ready_ts": 1798200000,
+        "pre_event_readiness": "not_triggered",
+        "state": "No setup",
+        "met": [],
         "pending": [
-          "Current spot quote 50,252.85 moved back inside/opposite [50,261.71, 50,261.71]; awaiting next 1H close."
+          "No closed 1H interaction candles touching resistance [50,500.00, 50,500.00]."
         ],
         "cancelled_by": [],
-        "trigger_bar_ts": 1798189200,
-        "confirm_bar_ts": 1798192800,
-        "is_retest": true,
-        "cum_delta_2bar_btc": 164.123,
+        "trigger_bar_ts": null,
+        "confirm_bar_ts": null,
+        "is_retest": false,
+        "cum_delta_2bar_btc": null,
         "opposing_ratio_cap": 0.25,
         "heuristic_tag": "unvalidated_heuristic",
-        "detail": "Confirmation suspended because current quote returned across the zone edge."
+        "detail": "Priority resistance [50,500.00, 50,500.00] is untouched in the latest 24H window."
       },
-      "next_observation": "Monitor closed 1H acceptance relative to resistance [50,261.71, 50,261.71]."
+      "next_observation": "Fresh packet verifying remaining EAC minutes (earliest 2026-12-25 13:00:00 UTC / 2026-12-25 21:00:00 MYT (UTC+8))."
     }
   },
   "sections": {
@@ -423,9 +448,9 @@
       "l2_displayed_depth": [
         {
           "band_pct": "±0.5%",
-          "bid_btc": 735.04,
-          "ask_btc": 627.28,
-          "imbalance_pct": 7.91,
+          "bid_btc": 697.53,
+          "ask_btc": 674.24,
+          "imbalance_pct": 1.7,
           "covered_venues": [
             "coinbase",
             "okx",
@@ -437,9 +462,9 @@
         },
         {
           "band_pct": "±1.0%",
-          "bid_btc": 959.6,
-          "ask_btc": 910.64,
-          "imbalance_pct": 2.62,
+          "bid_btc": 942.88,
+          "ask_btc": 1108.46,
+          "imbalance_pct": -8.07,
           "covered_venues": [
             "coinbase",
             "okx",
@@ -451,9 +476,9 @@
         },
         {
           "band_pct": "±2.0%",
-          "bid_btc": 1117.78,
-          "ask_btc": 1715.87,
-          "imbalance_pct": -21.11,
+          "bid_btc": 1124.56,
+          "ask_btc": 1764.54,
+          "imbalance_pct": -22.15,
           "covered_venues": [
             "coinbase",
             "okx",
@@ -467,23 +492,23 @@
       "matched_positioning": [
         {
           "window": "15m",
-          "price_chg_pct": -0.5425,
-          "price_start_utc": "2026-12-25 11:00:00 UTC",
-          "price_end_utc": "2026-12-25 11:15:00 UTC",
-          "oi_start_btc": 34994.397,
-          "oi_end_btc": 34818.575,
-          "oi_delta_btc": -175.822,
-          "oi_delta_usd": -12078564.2,
-          "oi_delta_pct": -0.502,
+          "price_chg_pct": 0.0681,
+          "price_start_utc": "2026-12-25 11:45:00 UTC",
+          "price_end_utc": "2026-12-25 12:00:00 UTC",
+          "oi_start_btc": 35015.711,
+          "oi_end_btc": 35145.752,
+          "oi_delta_btc": 130.041,
+          "oi_delta_usd": 7241532.05,
+          "oi_delta_pct": 0.371,
           "oi_source": "okx:open-interest-history(5m)",
-          "oi_start_utc_raw": "2026-12-25 11:00:00 UTC",
-          "oi_end_utc_raw": "2026-12-25 11:15:00 UTC",
-          "aligned_oi_start_utc": "2026-12-25 11:05:00 UTC",
-          "aligned_oi_end_utc": "2026-12-25 11:20:00 UTC",
-          "alignment_status": "MISALIGNED",
-          "joint_attribution_allowed": false,
-          "spot_cvd_btc": 31.69,
-          "perp_cvd_btc": -699.47,
+          "oi_start_utc_raw": "2026-12-25 11:40:00 UTC",
+          "oi_end_utc_raw": "2026-12-25 11:55:00 UTC",
+          "aligned_oi_start_utc": "2026-12-25 11:45:00 UTC",
+          "aligned_oi_end_utc": "2026-12-25 12:00:00 UTC",
+          "alignment_status": "ALIGNED",
+          "joint_attribution_allowed": true,
+          "spot_cvd_btc": -34.03,
+          "perp_cvd_btc": 217.23,
           "btc_liq_longs_usd": null,
           "btc_liq_shorts_usd": null,
           "liq_status": "UNAVAILABLE",
@@ -491,23 +516,23 @@
         },
         {
           "window": "1h",
-          "price_chg_pct": 0.0878,
-          "price_start_utc": "2026-12-25 10:00:00 UTC",
-          "price_end_utc": "2026-12-25 11:00:00 UTC",
-          "oi_start_btc": 34565.919,
-          "oi_end_btc": 35043.548,
-          "oi_delta_btc": 477.629,
-          "oi_delta_usd": 24247709.58,
-          "oi_delta_pct": 1.382,
+          "price_chg_pct": -0.1509,
+          "price_start_utc": "2026-12-25 11:00:00 UTC",
+          "price_end_utc": "2026-12-25 12:00:00 UTC",
+          "oi_start_btc": 35043.548,
+          "oi_end_btc": 35145.752,
+          "oi_delta_btc": 102.204,
+          "oi_delta_usd": 3468646.64,
+          "oi_delta_pct": 0.292,
           "oi_source": "okx:open-interest-history(1H)",
-          "oi_start_utc_raw": "2026-12-25 09:00:00 UTC",
-          "oi_end_utc_raw": "2026-12-25 10:00:00 UTC",
-          "aligned_oi_start_utc": "2026-12-25 10:00:00 UTC",
-          "aligned_oi_end_utc": "2026-12-25 11:00:00 UTC",
+          "oi_start_utc_raw": "2026-12-25 10:00:00 UTC",
+          "oi_end_utc_raw": "2026-12-25 11:00:00 UTC",
+          "aligned_oi_start_utc": "2026-12-25 11:00:00 UTC",
+          "aligned_oi_end_utc": "2026-12-25 12:00:00 UTC",
           "alignment_status": "ALIGNED",
           "joint_attribution_allowed": true,
-          "spot_cvd_btc": 182.39,
-          "perp_cvd_btc": 237.62,
+          "spot_cvd_btc": 40.35,
+          "perp_cvd_btc": -342.41,
           "btc_liq_longs_usd": null,
           "btc_liq_shorts_usd": null,
           "liq_status": "UNAVAILABLE",
@@ -515,23 +540,23 @@
         },
         {
           "window": "4h",
-          "price_chg_pct": 1.3616,
-          "price_start_utc": "2026-12-25 07:00:00 UTC",
-          "price_end_utc": "2026-12-25 11:00:00 UTC",
-          "oi_start_btc": 33665.3,
-          "oi_end_btc": 34104.305,
-          "oi_delta_btc": 439.004,
-          "oi_delta_usd": 42055830.8,
-          "oi_delta_pct": 1.304,
+          "price_chg_pct": 1.0157,
+          "price_start_utc": "2026-12-25 08:00:00 UTC",
+          "price_end_utc": "2026-12-25 12:00:00 UTC",
+          "oi_start_btc": 34104.305,
+          "oi_end_btc": 35145.752,
+          "oi_delta_btc": 1041.448,
+          "oi_delta_usd": 65384050.1,
+          "oi_delta_pct": 3.054,
           "oi_source": "okx:open-interest-history(4H)",
-          "oi_start_utc_raw": "2026-12-25 00:00:00 UTC",
-          "oi_end_utc_raw": "2026-12-25 04:00:00 UTC",
-          "aligned_oi_start_utc": "2026-12-25 04:00:00 UTC",
-          "aligned_oi_end_utc": "2026-12-25 08:00:00 UTC",
-          "alignment_status": "MISALIGNED",
-          "joint_attribution_allowed": false,
-          "spot_cvd_btc": 621.5,
-          "perp_cvd_btc": 2901.63,
+          "oi_start_utc_raw": "2026-12-25 04:00:00 UTC",
+          "oi_end_utc_raw": "2026-12-25 08:00:00 UTC",
+          "aligned_oi_start_utc": "2026-12-25 08:00:00 UTC",
+          "aligned_oi_end_utc": "2026-12-25 12:00:00 UTC",
+          "alignment_status": "ALIGNED",
+          "joint_attribution_allowed": true,
+          "spot_cvd_btc": 290.69,
+          "perp_cvd_btc": 758.1,
           "btc_liq_longs_usd": null,
           "btc_liq_shorts_usd": null,
           "liq_status": "UNAVAILABLE",
@@ -539,57 +564,53 @@
         },
         {
           "window": "24h",
-          "price_chg_pct": 4.5539,
-          "price_start_utc": "2026-12-24 11:00:00 UTC",
-          "price_end_utc": "2026-12-25 11:00:00 UTC",
-          "oi_start_btc": 32567.813,
-          "oi_end_btc": 34104.305,
-          "oi_delta_btc": 1536.492,
-          "oi_delta_usd": 146977026.86,
-          "oi_delta_pct": 4.718,
+          "price_chg_pct": 4.1906,
+          "price_start_utc": "2026-12-24 12:00:00 UTC",
+          "price_end_utc": "2026-12-25 12:00:00 UTC",
+          "oi_start_btc": 33300.562,
+          "oi_end_btc": 35145.752,
+          "oi_delta_btc": 1845.19,
+          "oi_delta_usd": 160535178.09,
+          "oi_delta_pct": 5.541,
           "oi_source": "okx:open-interest-history(4H)",
-          "oi_start_utc_raw": "2026-12-24 04:00:00 UTC",
-          "oi_end_utc_raw": "2026-12-25 04:00:00 UTC",
-          "aligned_oi_start_utc": "2026-12-24 08:00:00 UTC",
-          "aligned_oi_end_utc": "2026-12-25 08:00:00 UTC",
-          "alignment_status": "MISALIGNED",
-          "joint_attribution_allowed": false,
-          "spot_cvd_btc": 2500.25,
-          "perp_cvd_btc": 4902.1,
-          "btc_liq_longs_usd": 48282685.96,
-          "btc_liq_shorts_usd": 202796181.42,
+          "oi_start_utc_raw": "2026-12-24 08:00:00 UTC",
+          "oi_end_utc_raw": "2026-12-25 08:00:00 UTC",
+          "aligned_oi_start_utc": "2026-12-24 12:00:00 UTC",
+          "aligned_oi_end_utc": "2026-12-25 12:00:00 UTC",
+          "alignment_status": "ALIGNED",
+          "joint_attribution_allowed": true,
+          "spot_cvd_btc": 2357.04,
+          "perp_cvd_btc": 4068.98,
+          "btc_liq_longs_usd": 48224400.68,
+          "btc_liq_shorts_usd": 200086714.32,
           "liq_status": "OK",
           "liq_note": "rolling_24h_live_snapshot"
         }
       ],
-      "misaligned_windows": [
-        "15m",
-        "4h",
-        "24h"
-      ],
+      "misaligned_windows": [],
       "funding": {
-        "okx_forecast_8h_pct": 0.002306,
-        "okx_forecast_ann_pct": 2.52,
+        "okx_forecast_8h_pct": 0.002109,
+        "okx_forecast_ann_pct": 2.31,
         "okx_last_settled_8h_pct": -0.002211,
-        "okx_90d_pctl": 34.1,
+        "okx_90d_pctl": 32.2,
         "formula": "funding_rate_8h_pct * 3 * 365 (not expected return)"
       },
       "liquidations_24h": {
-        "coinglass_btc_total_usd": 251078867.38,
-        "coinglass_btc_longs_usd": 48282685.96,
-        "coinglass_btc_shorts_usd": 202796181.42,
-        "cmc_all_crypto_total_usd": 438656041.6,
+        "coinglass_btc_total_usd": 248311115.0,
+        "coinglass_btc_longs_usd": 48224400.68,
+        "coinglass_btc_shorts_usd": 200086714.32,
+        "cmc_all_crypto_total_usd": 435050995.18,
         "cmc_scope": "all_crypto",
         "sub_24h_btc_realized": "UNAVAILABLE"
       },
       "options": {
-        "dvol": 61.24,
+        "dvol": 60.89,
         "target_expiry": "8JAN27",
-        "dte": 13.9,
-        "atm_iv": 57.04,
-        "wing_skew_vol_pts": 6.22,
+        "dte": 13.8,
+        "atm_iv": 56.78,
+        "wing_skew_vol_pts": 6.89,
         "skew_method": "approx_25d_bs",
-        "total_oi_contracts": 301950.0,
+        "total_oi_contracts": 301969.0,
         "put_call_oi_ratio": 0.772,
         "max_pain_usd": 47000.0
       }
@@ -651,29 +672,29 @@
       "volume_profiles": {
         "24h": {
           "poc": 49450.0,
-          "vah": 50600.0,
-          "val": 48900.0
+          "vah": 50500.0,
+          "val": 49000.0
         },
         "7d": {
           "poc": 47150.0,
-          "vah": 47900.0,
+          "vah": 48000.0,
           "val": 44600.0
         },
         "30d": {
           "poc": 46850.0,
-          "vah": 51200.0,
+          "vah": 51100.0,
           "val": 42000.0
         },
         "note": "Hourly-bin candle approximation; individual trade distribution unknown."
       },
       "priority_zones": {
         "above": {
-          "zone_id": "739fcf45d05143a1",
-          "lo": 50261.71,
-          "hi": 50261.71,
-          "distance_pct": 0.02,
+          "zone_id": "f9886eeda125539c",
+          "lo": 50500.0,
+          "hi": 50500.0,
+          "distance_pct": 0.3,
           "frames": [
-            "4h"
+            "1h"
           ]
         },
         "inside_count": 0,
@@ -681,7 +702,7 @@
           "zone_id": "a4f3e28a29306cfc",
           "lo": 49964.84,
           "hi": 49964.84,
-          "distance_pct": 0.57,
+          "distance_pct": 0.76,
           "frames": [
             "1d",
             "1h"
@@ -690,30 +711,30 @@
       },
       "ccam": {
         "1h": {
-          "status": "NORMAL",
-          "affected_close_ts": 1798196400,
-          "affected_close_utc": "2026-12-25 11:00:00 UTC",
-          "affected_close_myt": "2026-12-25 19:00:00 MYT",
+          "status": "ANOMALY_FLAGGED",
+          "affected_close_ts": 1798200000,
+          "affected_close_utc": "2026-12-25 12:00:00 UTC",
+          "affected_close_myt": "2026-12-25 20:00:00 MYT",
           "covered_minutes": 6,
           "window_minutes": 6,
           "missing_minutes": 0,
-          "tail_return_pct": -0.2815,
-          "relative_volume": 0.78,
-          "anomalies": []
+          "tail_return_pct": -0.0276,
+          "relative_volume": 0.32,
+          "anomalies": [
+            "close_window_aggressive_selling"
+          ]
         },
         "4h": {
-          "status": "ANOMALY_FLAGGED",
-          "affected_close_ts": 1798185600,
-          "affected_close_utc": "2026-12-25 08:00:00 UTC",
-          "affected_close_myt": "2026-12-25 16:00:00 MYT",
+          "status": "NORMAL",
+          "affected_close_ts": 1798200000,
+          "affected_close_utc": "2026-12-25 12:00:00 UTC",
+          "affected_close_myt": "2026-12-25 20:00:00 MYT",
           "covered_minutes": 24,
           "window_minutes": 24,
           "missing_minutes": 0,
-          "tail_return_pct": 0.4297,
-          "relative_volume": 3.83,
-          "anomalies": [
-            "close_window_volume_spike"
-          ]
+          "tail_return_pct": 0.2047,
+          "relative_volume": 0.82,
+          "anomalies": []
         },
         "1d": {
           "status": "ANOMALY_FLAGGED",
@@ -730,7 +751,29 @@
           ]
         }
       },
-      "eac_pending": [],
+      "eac_pending": [
+        {
+          "timeframe": "1h",
+          "anchor_close_ts": 1798200000,
+          "anchor_close_utc": "2026-12-25 12:00:00 UTC",
+          "anchor_close_myt": "2026-12-25 20:00:00 MYT",
+          "window_start_ts": 1798200000,
+          "window_end_exclusive_ts": 1798203600,
+          "window_end_exclusive_utc": "2026-12-25 13:00:00 UTC",
+          "window_end_exclusive_myt": "2026-12-25 21:00:00 MYT",
+          "anchor_price": 50343.18,
+          "state": "UNRESOLVED_GAP",
+          "outcome": "pending",
+          "elapsed_minutes": 2,
+          "covered_minutes": 1,
+          "missing_minutes": 1,
+          "post_return_pct": -0.0176,
+          "post_cvd_btc": -2.1636,
+          "anomalies": [
+            "close_window_aggressive_selling"
+          ]
+        }
+      ],
       "eac_resolved": [
         {
           "timeframe": "1d",
@@ -799,61 +842,63 @@
       "crash_evidence": {
         "1m": {
           "status": "NORMAL",
-          "close_ts": 1798197840,
-          "close_utc": "2026-12-25 11:24:00 UTC",
-          "close_myt": "2026-12-25 19:24:00 MYT",
-          "expires_ts": 1798197960,
-          "return_pct": -0.0517,
-          "open_to_close_pct": -0.0517,
-          "range_pct": 0.1024,
-          "atr14_change_pct": -1.12,
-          "relative_volume": 0.7,
-          "aggressive_sell_share_pct": 52.21,
+          "close_ts": 1798200060,
+          "close_utc": "2026-12-25 12:01:00 UTC",
+          "close_myt": "2026-12-25 20:01:00 MYT",
+          "expires_ts": 1798200180,
+          "return_pct": -0.0176,
+          "open_to_close_pct": -0.0176,
+          "range_pct": 0.0488,
+          "atr14_change_pct": -2.4,
+          "relative_volume": 0.81,
+          "aggressive_sell_share_pct": 59.03,
           "flags": []
         },
         "3m": {
-          "status": "NORMAL",
-          "close_ts": 1798197840,
-          "close_utc": "2026-12-25 11:24:00 UTC",
-          "close_myt": "2026-12-25 19:24:00 MYT",
-          "expires_ts": 1798198200,
-          "return_pct": -0.0991,
-          "open_to_close_pct": -0.0991,
-          "range_pct": 0.1729,
-          "atr14_change_pct": -2.0,
-          "relative_volume": 0.58,
-          "aggressive_sell_share_pct": 53.14,
-          "flags": []
+          "status": "EARLY_WARNING",
+          "close_ts": 1798200000,
+          "close_utc": "2026-12-25 12:00:00 UTC",
+          "close_myt": "2026-12-25 20:00:00 MYT",
+          "expires_ts": 1798200360,
+          "return_pct": -0.0595,
+          "open_to_close_pct": -0.0595,
+          "range_pct": 0.0773,
+          "atr14_change_pct": -3.99,
+          "relative_volume": 0.49,
+          "aggressive_sell_share_pct": 78.77,
+          "flags": [
+            "aggressive_selling"
+          ]
         },
         "5m": {
-          "status": "NORMAL",
-          "close_ts": 1798197600,
-          "close_utc": "2026-12-25 11:20:00 UTC",
-          "close_myt": "2026-12-25 19:20:00 MYT",
-          "expires_ts": 1798198200,
-          "return_pct": 0.2446,
-          "open_to_close_pct": 0.2446,
-          "range_pct": 0.2447,
-          "atr14_change_pct": -1.43,
-          "relative_volume": 0.42,
-          "aggressive_sell_share_pct": 30.25,
-          "flags": []
+          "status": "EARLY_WARNING",
+          "close_ts": 1798200000,
+          "close_utc": "2026-12-25 12:00:00 UTC",
+          "close_myt": "2026-12-25 20:00:00 MYT",
+          "expires_ts": 1798200600,
+          "return_pct": -0.0804,
+          "open_to_close_pct": -0.0804,
+          "range_pct": 0.0982,
+          "atr14_change_pct": -4.45,
+          "relative_volume": 0.38,
+          "aggressive_sell_share_pct": 73.76,
+          "flags": [
+            "aggressive_selling"
+          ]
         },
         "15m": {
-          "status": "EARLY_WARNING",
-          "close_ts": 1798197300,
-          "close_utc": "2026-12-25 11:15:00 UTC",
-          "close_myt": "2026-12-25 19:15:00 MYT",
-          "expires_ts": 1798199100,
-          "return_pct": -0.5424,
-          "open_to_close_pct": -0.5425,
-          "range_pct": 0.6708,
-          "atr14_change_pct": 3.01,
-          "relative_volume": 1.2,
-          "aggressive_sell_share_pct": 46.85,
-          "flags": [
-            "downside_acceleration"
-          ]
+          "status": "NORMAL",
+          "close_ts": 1798200000,
+          "close_utc": "2026-12-25 12:00:00 UTC",
+          "close_myt": "2026-12-25 20:00:00 MYT",
+          "expires_ts": 1798201800,
+          "return_pct": 0.0681,
+          "open_to_close_pct": 0.0681,
+          "range_pct": 0.2825,
+          "atr14_change_pct": -2.82,
+          "relative_volume": 0.54,
+          "aggressive_sell_share_pct": 57.18,
+          "flags": []
         }
       }
     },
@@ -862,11 +907,11 @@
       "scenarios": [
         {
           "scenario": "Bullish reclaim or squeeze",
-          "setup": "Test of resistance [50,261.71, 50,261.71]",
+          "setup": "Test of resistance [50,500.00, 50,500.00]",
           "trigger": "Two consecutive closed 1H bars strictly above H (retest optional).",
           "flow_confirmation": "Positive 2-bar cumulative Binance spot delta (opposing bar-2 cap 25%, unvalidated heuristic).",
           "invalidation": "Closed 1H return back inside or below the zone.",
-          "next_zone": "[50,600.00, 50,600.00]",
+          "next_zone": "[50,704.68, 50,704.68]",
           "extension_1_3m": "Sustained daily closes above SMA50 and SMA200 with positive multi-week ETF + stablecoin expansion.",
           "evidence_ids": [
             "ev_01",
@@ -904,15 +949,15 @@
           ]
         }
       ],
-      "leading_case": "No uncalibrated ranking assigned in observation/validation mode."
+      "leading_case": "None assigned — safety gate active."
     },
     "capital_protection": {
       "immediate_risk_level": "Early warning",
-      "immediate_risk_note": "Overlapping 15m aggressive-selling flags count as one early-warning family. Crash unconfirmed.",
+      "immediate_risk_note": "Overlapping 3m, 5m aggressive-selling flags count as one early-warning family. Crash unconfirmed.",
       "risks": {
         "spot_demand": {
           "level": "Moderate",
-          "support": "24H Binance Spot CVD +2,500.25 BTC.",
+          "support": "24H Binance Spot CVD +2,357.04 BTC.",
           "counterpoint": "30D Spot CVD remains -4,046.27 BTC.",
           "evidence_ids": [
             "ev_01"
@@ -920,15 +965,15 @@
         },
         "leverage_dependence": {
           "level": "Elevated",
-          "support": "OKX 24H OI change +4.718% (aligned 4H series).",
-          "counterpoint": "OKX 90D funding percentile is 34.1/100 (not overheated).",
+          "support": "OKX 24H OI change +5.541% (aligned 4H series).",
+          "counterpoint": "OKX 90D funding percentile is 32.2/100 (not overheated).",
           "evidence_ids": [
             "ev_20"
           ]
         },
         "distribution": {
           "level": "Early warning",
-          "support": "Aggressive selling flags active on 15m.",
+          "support": "Aggressive selling flags active on 3m, 5m.",
           "counterpoint": "Kote 7D exchange netflow is -138,112.68 BTC (T-1 daily context).",
           "evidence_ids": [
             "ev_08",
@@ -952,7 +997,7 @@
         },
         "bear_trap": {
           "level": "Low",
-          "support": "Negative/low funding percentile (34.1/100) raises short-squeeze sensitivity.",
+          "support": "Negative/low funding percentile (32.2/100) raises short-squeeze sensitivity.",
           "counterpoint": "20D US Spot ETF netflow remains -2.41B USD.",
           "evidence_ids": [
             "ev_20"
@@ -960,7 +1005,7 @@
         },
         "crash_risk": {
           "level": "Early warning",
-          "support": "Overlapping 15m aggressive-selling flags count as one early-warning family. Crash unconfirmed.",
+          "support": "Overlapping 3m, 5m aggressive-selling flags count as one early-warning family. Crash unconfirmed.",
           "counterpoint": "No confirmed multi-bar support breakdown with ATR expansion + long liquidation cascade.",
           "evidence_ids": [
             "ev_08",
@@ -987,7 +1032,7 @@
         },
         "venue_integrity": {
           "level": "OK",
-          "support": "Cross-venue spread 0.0576% (disruption=False).",
+          "support": "Cross-venue spread 0.0562% (disruption=False).",
           "counterpoint": "Snapshot check only; continuous monitoring not provided.",
           "evidence_ids": [
             "ev_07"
@@ -996,9 +1041,13 @@
       },
       "holding_btc": {
         "raw_state": "No setup",
-        "display_state": "No setup",
-        "blocked_by_safety": false,
-        "block_reasons": [],
+        "display_state": "Blocked · Observatory only",
+        "blocked_by_safety": true,
+        "block_reasons": [
+          "upstream_observatory_only",
+          "eac_unresolved:1h",
+          "upstream_eac_observatory_only"
+        ],
         "met": [],
         "pending": [],
         "cancelled_by": [],
@@ -1021,48 +1070,44 @@
           "heuristic_tag": "unvalidated_heuristic",
           "detail": "Observed candle touches on support [49,964.84, 49,964.84] with no qualifying 2-bar break sequence."
         },
-        "next_observation": "Monitor closed 1H acceptance relative to support [49,964.84, 49,964.84]."
+        "next_observation": "Fresh packet verifying remaining EAC minutes (earliest 2026-12-25 13:00:00 UTC / 2026-12-25 21:00:00 MYT (UTC+8))."
       },
       "waiting_usdt": {
-        "raw_state": "Inconclusive",
-        "display_state": "Inconclusive",
-        "blocked_by_safety": false,
-        "block_reasons": [],
-        "met": [
-          "Two consecutive closed 1H bars held beyond resistance [50,261.71, 50,261.71] (50,374.99, 50,419.23).",
-          "Retest held: bar 2 low 50,260.00 touched resistance edge 50,261.71 and closed above.",
-          "2-bar cumulative Binance spot delta aligned: +164.12 BTC (d1=-18.27, d2=+182.39; cap=25% unvalidated_heuristic)."
+        "raw_state": "No setup",
+        "display_state": "Blocked · Observatory only",
+        "blocked_by_safety": true,
+        "block_reasons": [
+          "upstream_observatory_only",
+          "eac_unresolved:1h",
+          "upstream_eac_observatory_only"
         ],
+        "met": [],
         "pending": [
-          "Current spot quote 50,252.85 moved back inside/opposite [50,261.71, 50,261.71]; awaiting next 1H close."
+          "No closed 1H interaction candles touching resistance [50,500.00, 50,500.00]."
         ],
         "cancelled_by": [],
         "sequence": {
           "role": "resistance",
-          "zone_id": "739fcf45d05143a1",
-          "lo": 50261.71,
-          "hi": 50261.71,
-          "zone_ready_ts": 1798185600,
-          "pre_event_readiness": "verified",
-          "state": "Inconclusive",
-          "met": [
-            "Two consecutive closed 1H bars held beyond resistance [50,261.71, 50,261.71] (50,374.99, 50,419.23).",
-            "Retest held: bar 2 low 50,260.00 touched resistance edge 50,261.71 and closed above.",
-            "2-bar cumulative Binance spot delta aligned: +164.12 BTC (d1=-18.27, d2=+182.39; cap=25% unvalidated_heuristic)."
-          ],
+          "zone_id": "f9886eeda125539c",
+          "lo": 50500.0,
+          "hi": 50500.0,
+          "zone_ready_ts": 1798200000,
+          "pre_event_readiness": "not_triggered",
+          "state": "No setup",
+          "met": [],
           "pending": [
-            "Current spot quote 50,252.85 moved back inside/opposite [50,261.71, 50,261.71]; awaiting next 1H close."
+            "No closed 1H interaction candles touching resistance [50,500.00, 50,500.00]."
           ],
           "cancelled_by": [],
-          "trigger_bar_ts": 1798189200,
-          "confirm_bar_ts": 1798192800,
-          "is_retest": true,
-          "cum_delta_2bar_btc": 164.123,
+          "trigger_bar_ts": null,
+          "confirm_bar_ts": null,
+          "is_retest": false,
+          "cum_delta_2bar_btc": null,
           "opposing_ratio_cap": 0.25,
           "heuristic_tag": "unvalidated_heuristic",
-          "detail": "Confirmation suspended because current quote returned across the zone edge."
+          "detail": "Priority resistance [50,500.00, 50,500.00] is untouched in the latest 24H window."
         },
-        "next_observation": "Monitor closed 1H acceptance relative to resistance [50,261.71, 50,261.71]."
+        "next_observation": "Fresh packet verifying remaining EAC minutes (earliest 2026-12-25 13:00:00 UTC / 2026-12-25 21:00:00 MYT (UTC+8))."
       }
     }
   },
@@ -1073,10 +1118,10 @@
       "venue": "binance",
       "instrument": "BTCUSDT",
       "unit": "USD/USDT",
-      "value": 50252.85,
-      "obs_ts": 1798197867,
-      "obs_utc": "2026-12-25 11:24:27 UTC",
-      "obs_myt": "2026-12-25 19:24:27 MYT",
+      "value": 50348.03,
+      "obs_ts": 1798200104,
+      "obs_utc": "2026-12-25 12:01:44 UTC",
+      "obs_myt": "2026-12-25 20:01:44 MYT",
       "window": "live_snapshot",
       "evidence_type": "Observed",
       "method": null,
@@ -1091,11 +1136,11 @@
       "value": {
         "low": 48155.23,
         "high": 50704.68,
-        "last_price": 50255.33
+        "last_price": 50339.41
       },
-      "obs_ts": 1798197876,
-      "obs_utc": "2026-12-25 11:24:36 UTC",
-      "obs_myt": "2026-12-25 19:24:36 MYT",
+      "obs_ts": 1798200111,
+      "obs_utc": "2026-12-25 12:01:51 UTC",
+      "obs_myt": "2026-12-25 20:01:51 MYT",
       "window": "rolling_24h_live_ticker",
       "evidence_type": "Observed",
       "method": null,
@@ -1107,10 +1152,10 @@
       "venue": "binance",
       "instrument": "BTCUSDT",
       "unit": "status",
-      "value": "NORMAL",
-      "obs_ts": 1798196400,
-      "obs_utc": "2026-12-25 11:00:00 UTC",
-      "obs_myt": "2026-12-25 19:00:00 MYT",
+      "value": "ANOMALY_FLAGGED",
+      "obs_ts": 1798200000,
+      "obs_utc": "2026-12-25 12:00:00 UTC",
+      "obs_myt": "2026-12-25 20:00:00 MYT",
       "window": "final_6m_of_1h",
       "evidence_type": "Calculated",
       "method": "close_window_anomaly_monitor",
@@ -1122,10 +1167,10 @@
       "venue": "binance",
       "instrument": "BTCUSDT",
       "unit": "status",
-      "value": "ANOMALY_FLAGGED",
-      "obs_ts": 1798185600,
-      "obs_utc": "2026-12-25 08:00:00 UTC",
-      "obs_myt": "2026-12-25 16:00:00 MYT",
+      "value": "NORMAL",
+      "obs_ts": 1798200000,
+      "obs_utc": "2026-12-25 12:00:00 UTC",
+      "obs_myt": "2026-12-25 20:00:00 MYT",
       "window": "final_24m_of_4h",
       "evidence_type": "Calculated",
       "method": "close_window_anomaly_monitor",
@@ -1153,9 +1198,9 @@
       "instrument": "USDT/USD",
       "unit": "status",
       "value": "OK",
-      "obs_ts": 1798197867,
-      "obs_utc": "2026-12-25 11:24:27 UTC",
-      "obs_myt": "2026-12-25 19:24:27 MYT",
+      "obs_ts": 1798200104,
+      "obs_utc": "2026-12-25 12:01:44 UTC",
+      "obs_myt": "2026-12-25 20:01:44 MYT",
       "window": "live_snapshot",
       "evidence_type": "Observed",
       "method": null,
@@ -1168,9 +1213,9 @@
       "instrument": "BTC",
       "unit": "bool",
       "value": false,
-      "obs_ts": 1798197867,
-      "obs_utc": "2026-12-25 11:24:27 UTC",
-      "obs_myt": "2026-12-25 19:24:27 MYT",
+      "obs_ts": 1798200104,
+      "obs_utc": "2026-12-25 12:01:44 UTC",
+      "obs_myt": "2026-12-25 20:01:44 MYT",
       "window": "live_snapshot",
       "evidence_type": "Calculated",
       "method": null,
@@ -1185,12 +1230,12 @@
       "value": {
         "status": "NORMAL",
         "flags": [],
-        "ret_pct": -0.0517,
-        "sell_share_pct": 52.21
+        "ret_pct": -0.0176,
+        "sell_share_pct": 59.03
       },
-      "obs_ts": 1798197840,
-      "obs_utc": "2026-12-25 11:24:00 UTC",
-      "obs_myt": "2026-12-25 19:24:00 MYT",
+      "obs_ts": 1798200060,
+      "obs_utc": "2026-12-25 12:01:00 UTC",
+      "obs_myt": "2026-12-25 20:01:00 MYT",
       "window": "closed_1m",
       "evidence_type": "Calculated",
       "method": "closed_bar_crash_evidence",
@@ -1203,14 +1248,16 @@
       "instrument": "BTCUSDT",
       "unit": "flags+pct",
       "value": {
-        "status": "NORMAL",
-        "flags": [],
-        "ret_pct": -0.0991,
-        "sell_share_pct": 53.14
+        "status": "EARLY_WARNING",
+        "flags": [
+          "aggressive_selling"
+        ],
+        "ret_pct": -0.0595,
+        "sell_share_pct": 78.77
       },
-      "obs_ts": 1798197840,
-      "obs_utc": "2026-12-25 11:24:00 UTC",
-      "obs_myt": "2026-12-25 19:24:00 MYT",
+      "obs_ts": 1798200000,
+      "obs_utc": "2026-12-25 12:00:00 UTC",
+      "obs_myt": "2026-12-25 20:00:00 MYT",
       "window": "closed_3m",
       "evidence_type": "Calculated",
       "method": "closed_bar_crash_evidence",
@@ -1223,14 +1270,16 @@
       "instrument": "BTCUSDT",
       "unit": "flags+pct",
       "value": {
-        "status": "NORMAL",
-        "flags": [],
-        "ret_pct": 0.2446,
-        "sell_share_pct": 30.25
+        "status": "EARLY_WARNING",
+        "flags": [
+          "aggressive_selling"
+        ],
+        "ret_pct": -0.0804,
+        "sell_share_pct": 73.76
       },
-      "obs_ts": 1798197600,
-      "obs_utc": "2026-12-25 11:20:00 UTC",
-      "obs_myt": "2026-12-25 19:20:00 MYT",
+      "obs_ts": 1798200000,
+      "obs_utc": "2026-12-25 12:00:00 UTC",
+      "obs_myt": "2026-12-25 20:00:00 MYT",
       "window": "closed_5m",
       "evidence_type": "Calculated",
       "method": "closed_bar_crash_evidence",
@@ -1243,16 +1292,14 @@
       "instrument": "BTCUSDT",
       "unit": "flags+pct",
       "value": {
-        "status": "EARLY_WARNING",
-        "flags": [
-          "downside_acceleration"
-        ],
-        "ret_pct": -0.5424,
-        "sell_share_pct": 46.85
+        "status": "NORMAL",
+        "flags": [],
+        "ret_pct": 0.0681,
+        "sell_share_pct": 57.18
       },
-      "obs_ts": 1798197300,
-      "obs_utc": "2026-12-25 11:15:00 UTC",
-      "obs_myt": "2026-12-25 19:15:00 MYT",
+      "obs_ts": 1798200000,
+      "obs_utc": "2026-12-25 12:00:00 UTC",
+      "obs_myt": "2026-12-25 20:00:00 MYT",
       "window": "closed_15m",
       "evidence_type": "Calculated",
       "method": "closed_bar_crash_evidence",
@@ -1325,17 +1372,17 @@
       "instrument": "BTC",
       "unit": "pct+BTC",
       "value": {
-        "px_pct": -0.5425,
-        "oi_delta_btc": -175.822,
-        "alignment": "MISALIGNED"
+        "px_pct": 0.0681,
+        "oi_delta_btc": 130.041,
+        "alignment": "ALIGNED"
       },
-      "obs_ts": 1798197300,
-      "obs_utc": "2026-12-25 11:15:00 UTC",
-      "obs_myt": "2026-12-25 19:15:00 MYT",
+      "obs_ts": 1798200000,
+      "obs_utc": "2026-12-25 12:00:00 UTC",
+      "obs_myt": "2026-12-25 20:00:00 MYT",
       "window": "15m",
       "evidence_type": "Calculated",
       "method": null,
-      "quality": "MISALIGNED"
+      "quality": "OK"
     },
     {
       "id": "ev_17",
@@ -1344,13 +1391,13 @@
       "instrument": "BTC",
       "unit": "pct+BTC",
       "value": {
-        "px_pct": 0.0878,
-        "oi_delta_btc": 477.629,
+        "px_pct": -0.1509,
+        "oi_delta_btc": 102.204,
         "alignment": "ALIGNED"
       },
-      "obs_ts": 1798196400,
-      "obs_utc": "2026-12-25 11:00:00 UTC",
-      "obs_myt": "2026-12-25 19:00:00 MYT",
+      "obs_ts": 1798200000,
+      "obs_utc": "2026-12-25 12:00:00 UTC",
+      "obs_myt": "2026-12-25 20:00:00 MYT",
       "window": "1h",
       "evidence_type": "Calculated",
       "method": null,
@@ -1363,17 +1410,17 @@
       "instrument": "BTC",
       "unit": "pct+BTC",
       "value": {
-        "px_pct": 1.3616,
-        "oi_delta_btc": 439.004,
-        "alignment": "MISALIGNED"
+        "px_pct": 1.0157,
+        "oi_delta_btc": 1041.448,
+        "alignment": "ALIGNED"
       },
-      "obs_ts": 1798196400,
-      "obs_utc": "2026-12-25 11:00:00 UTC",
-      "obs_myt": "2026-12-25 19:00:00 MYT",
+      "obs_ts": 1798200000,
+      "obs_utc": "2026-12-25 12:00:00 UTC",
+      "obs_myt": "2026-12-25 20:00:00 MYT",
       "window": "4h",
       "evidence_type": "Calculated",
       "method": null,
-      "quality": "MISALIGNED"
+      "quality": "OK"
     },
     {
       "id": "ev_19",
@@ -1382,17 +1429,17 @@
       "instrument": "BTC",
       "unit": "pct+BTC",
       "value": {
-        "px_pct": 4.5539,
-        "oi_delta_btc": 1536.492,
-        "alignment": "MISALIGNED"
+        "px_pct": 4.1906,
+        "oi_delta_btc": 1845.19,
+        "alignment": "ALIGNED"
       },
-      "obs_ts": 1798196400,
-      "obs_utc": "2026-12-25 11:00:00 UTC",
-      "obs_myt": "2026-12-25 19:00:00 MYT",
+      "obs_ts": 1798200000,
+      "obs_utc": "2026-12-25 12:00:00 UTC",
+      "obs_myt": "2026-12-25 20:00:00 MYT",
       "window": "24h",
       "evidence_type": "Calculated",
       "method": null,
-      "quality": "MISALIGNED"
+      "quality": "OK"
     },
     {
       "id": "ev_20",
@@ -1400,10 +1447,10 @@
       "venue": "okx",
       "instrument": "BTC-USDT-SWAP",
       "unit": "pct_8h",
-      "value": 0.002306,
-      "obs_ts": 1798197868,
-      "obs_utc": "2026-12-25 11:24:28 UTC",
-      "obs_myt": "2026-12-25 19:24:28 MYT",
+      "value": 0.002109,
+      "obs_ts": 1798200106,
+      "obs_utc": "2026-12-25 12:01:46 UTC",
+      "obs_myt": "2026-12-25 20:01:46 MYT",
       "window": "next_8h_forecast",
       "evidence_type": "Observed",
       "method": null,
@@ -1441,10 +1488,10 @@
     }
   ],
   "readout": [
-    "1. Current regime and immediate risk — Daily Downward, 4H Mixed / Transition; immediate risk: Early warning (gate clear).",
-    "2. If holding BTC — No setup: Observed candle touches on support [49,964.84, 49,964.84] with no qualifying 2-bar break sequence.",
-    "3. If holding USDT — Inconclusive: Confirmation suspended because current quote returned across the zone edge.",
-    "4. What could prove this assessment wrong — 24H Spot CVD is +2,500.25 BTC and 1D close held above EMA21 48,762.95.",
-    "5. Next check — Next closed 1H candle vs. [49,964.84, 50,261.71]. Missing: wallet cohorts, sub-24H liqs, L2 dynamics. Confidence: qualitative only (observation/validation mode)."
+    "1. Current regime and immediate risk — Daily Downward, 4H Mixed / Transition; immediate risk: Early warning (OBSERVATORY ONLY).",
+    "2. If holding BTC — Defensive assessment blocked by upstream_observatory_only, eac_unresolved:1h, upstream_eac_observatory_only.",
+    "3. If holding USDT — Re-entry assessment blocked by upstream_observatory_only, eac_unresolved:1h, upstream_eac_observatory_only.",
+    "4. What could prove this assessment wrong — 24H Spot CVD is +2,357.04 BTC and 1D close held above EMA21 48,762.95.",
+    "5. Next check — Next packet after 2026-12-25 13:00:00 UTC / 2026-12-25 21:00:00 MYT (UTC+8) to verify pending EAC window (clock alone cannot unlock). Missing: wallet cohorts, sub-24H liqs, L2 dynamics. Confidence: qualitative only (observation/validation mode)."
   ]
 }
