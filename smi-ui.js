@@ -104,20 +104,56 @@
     return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
   }
 
+  function compactMetricsForLLM(metricsRaw) {
+    try {
+      const obj = JSON.parse(metricsRaw);
+      const s = obj && typeof obj === "object" ? obj.structure : null;
+      if (s && typeof s === "object") {
+        if (s.sr_zones && typeof s.sr_zones === "object") {
+          delete s.sr_zones.all_zones;
+          for (const side of ["above", "below"]) {
+            if (Array.isArray(s.sr_zones[side]) && s.sr_zones[side].length > 10) {
+              s.sr_zones[side + "_omitted_far_count"] = s.sr_zones[side].length - 10;
+              s.sr_zones[side] = s.sr_zones[side].slice(0, 10);
+            }
+          }
+        }
+        for (const vpKey of ["volume_profile", "volume_profile_7d", "volume_profile_24h"]) {
+          if (s[vpKey] && typeof s[vpKey] === "object" && Array.isArray(s[vpKey].bins)) {
+            s[vpKey].bins_omitted_count = s[vpKey].bins.length;
+            delete s[vpKey].bins;
+          }
+        }
+      }
+      return { text: JSON.stringify(obj), compacted: true };
+    } catch (_) {
+      return { text: String(metricsRaw || "").trim(), compacted: false };
+    }
+  }
+
   function buildPromptCopy(promptRaw, metricsRaw, verdict) {
     const ident = verdict.identity || {};
     const cutoffDisp = ident.cutoff_display || fmtUtcMyt(ident.analysis_cutoff_ts);
+    const packed = compactMetricsForLLM(metricsRaw);
     let out = promptRaw;
     out = out.replace(/- As-of time and timezone —[^\n]*/, `- As-of time and timezone — ${cutoffDisp}`);
     out = out.replace(/- Mode — AUTO/, "- Mode — PACKET ONLY");
     out = out.replace(/- Current holding — Unspecified/, "- Current holding — Unspecified");
-    const header = [
+    const headerLines = [
       `PACK #${ident.pack_no} · built ${fmtUtcMyt(ident.built_ts)}`,
       `Analysis cutoff: ${cutoffDisp}`,
       `metrics.json sha256: ${ident.input_sha256 || "unknown"}`,
+    ];
+    if (packed.compacted) {
+      headerLines.push(
+        `Compact LLM copy: minified JSON derived from canonical metrics.json (omitted duplicate sr_zones.all_zones, raw VP bins, and sr_zones beyond nearest 10 per side; all analytical fields, CCAM/EAC, crash bars, OI windows, and market_conditions preserved).`
+      );
+    }
+    headerLines.push(
       `Note: Engine verdict intentionally excluded for independent analysis. Upstream P02 safety/source tags are preserved inside metrics.json.`,
-      "",
-    ].join("\n");
+      ""
+    );
+    const header = headerLines.join("\n");
     const openMarker = "[LIVE DATA CONTEXT]";
     const closeMarker = "[/LIVE DATA CONTEXT]";
     const oi = out.indexOf(openMarker);
@@ -127,7 +163,7 @@
     }
     return (
       out.slice(0, oi + openMarker.length) +
-      "\n" + header + metricsRaw.trim() + "\n" +
+      "\n" + header + packed.text + "\n" +
       out.slice(ci)
     );
   }
