@@ -67,6 +67,7 @@ def aggregate_1m_bars(bars_1m, minutes, end_ts=None):
         buckets.setdefault(b_ts, {})[ts] = b
 
     first_retained = min(clean.keys())
+    last_retained = max(clean.keys())
     out = []
     dropped_partial = 0
     dropped_edge_partial = 0
@@ -81,7 +82,7 @@ def aggregate_1m_bars(bars_1m, minutes, end_ts=None):
         if missing_here:
             dropped_partial += 1
             missing_minutes += len(missing_here)
-            if all(t < first_retained for t in missing_here):
+            if all(t < first_retained for t in missing_here) or all(t > last_retained for t in missing_here):
                 dropped_edge_partial += 1
             else:
                 dropped_internal_gap += 1
@@ -521,8 +522,30 @@ def build_intraday_bundle(
         },
     }
 
-    # F4 — Matched 15m / 1H / 4H / 24H positioning comparison table (no interpolation!)
-    def _oi_meta(win, step_sec, src_label, fallback_btc=None, fallback_pct=None):
+    # F4 — Matched 15m / 1H / 4H / 24H positioning comparison table (strict close_ts alignment, no interpolation!)
+    def _aligned_oi_window(oi_rows, target_start_close_ts, target_end_close_ts, step_sec, n_fallback):
+        """Return (two_mark_window, alignment_status).
+
+        OKX open-interest-history `ts` is open_ts representing bar close_ts = ts + step_sec.
+        When price window timestamps exist, select the exact two marks matching both closes;
+        never substitute shifted marks. When price window timestamps are absent (e.g. unit test
+        with OI-only inputs), fall back to the latest contiguous window tagged UNVERIFIED.
+        """
+        if target_start_close_ts is not None and target_end_close_ts is not None:
+            by_close = {}
+            for r in (oi_rows or []):
+                ts_r = int(r[0])
+                if ts_r + int(step_sec) <= int(now_ts):
+                    by_close[ts_r + int(step_sec)] = r
+            st_row = by_close.get(int(target_start_close_ts))
+            en_row = by_close.get(int(target_end_close_ts))
+            if st_row is not None and en_row is not None:
+                return [st_row, en_row], "ALIGNED"
+            return [], "MISALIGNED"
+        win, _ = C.contiguous_window(oi_rows, n_fallback, step_sec, end_ts=now_ts) if oi_rows else ([], {})
+        return win, ("UNVERIFIED" if win and len(win) >= 2 else "UNAVAILABLE")
+
+    def _oi_meta(win, step_sec, src_label, alignment_status="UNVERIFIED"):
         formula = "(oi_end_btc - oi_start_btc) / oi_start_btc * 100"
         if win and len(win) >= 2:
             st_ts, en_ts = int(win[0][0]), int(win[-1][0])
@@ -531,6 +554,10 @@ def build_intraday_bundle(
             return {
                 "oi_start_ts": st_ts,
                 "oi_end_ts": en_ts,
+                "oi_start_close_ts": st_ts + int(step_sec),
+                "oi_end_close_ts": en_ts + int(step_sec),
+                "oi_ts_convention": "open_ts_represents_close_ts",
+                "alignment_status": alignment_status,
                 "oi_start_btc": _r(st_b, 3),
                 "oi_end_btc": _r(en_b, 3),
                 "oi_delta_btc": _r(en_b - st_b, 3),
@@ -541,24 +568,26 @@ def build_intraday_bundle(
                 "oi_source": src_label,
                 "oi_reason": None,
             }
+        reason_st = "MISALIGNED" if alignment_status == "MISALIGNED" else "UNAVAILABLE"
         return {
             "oi_start_ts": None,
             "oi_end_ts": None,
+            "oi_start_close_ts": None,
+            "oi_end_close_ts": None,
+            "oi_ts_convention": "open_ts_represents_close_ts",
+            "alignment_status": reason_st,
             "oi_start_btc": None,
             "oi_end_btc": None,
-            "oi_delta_btc": _r(fallback_btc, 3),
+            "oi_delta_btc": None,
             "oi_delta_usd": None,
-            "oi_delta_pct": _r(fallback_pct, 3),
+            "oi_delta_pct": None,
             "oi_pct_formula": formula,
             "oi_units": "BTC/USD/pct",
-            "oi_source": src_label if fallback_btc is not None else None,
-            "oi_reason": None if fallback_btc is not None else f"UNAVAILABLE — {src_label} missing contiguous closed window ({step_sec}s)",
+            "oi_source": None,
+            "oi_reason": (
+                f"{reason_st} — {src_label} missing exact close-aligned OI marks for price window ({step_sec}s)"
+            ),
         }
-
-    w_oi5, _ = C.contiguous_window(okx_oi_5m, 4, 300, end_ts=now_ts)  # 4 marks = 15m span
-    w_oi1h, _ = C.contiguous_window(okx_oi_1h, 2, 3600, end_ts=now_ts) if okx_oi_1h else ([], {})
-    w_oi4h, _ = C.contiguous_window(okx_oi_4h, 2, 14400, end_ts=now_ts) if okx_oi_4h else ([], {})
-    w_oi24h, _ = C.contiguous_window(okx_oi_4h, 7, 14400, end_ts=now_ts) if okx_oi_4h else ([], {})
 
     p15_ret, _ = _bar_return_pct(bin_15m, 1, 900, now_ts)
     p1h_ret, _ = _bar_return_pct(b_h1_closed, 1, 3600, now_ts)
@@ -575,6 +604,11 @@ def build_intraday_bundle(
     p1h_st, p1h_en = _px_span(b_h1_closed, 1, 3600)
     p4h_st, p4h_en = _px_span(b_h1_closed, 4, 3600)
     p24h_st, p24h_en = _px_span(b_h1_closed, 24, 3600)
+
+    w_oi5, a_oi5 = _aligned_oi_window(okx_oi_5m, p15_st, p15_en, 300, 4)
+    w_oi1h, a_oi1h = _aligned_oi_window(okx_oi_1h, p1h_st, p1h_en, 3600, 2)
+    w_oi4h, a_oi4h = _aligned_oi_window(okx_oi_4h, p4h_st, p4h_en, 14400, 2)
+    w_oi24h, a_oi24h = _aligned_oi_window(okx_oi_4h, p24h_st, p24h_en, 14400, 7)
 
     b15_sum = _bar_flow_summary(bin_15m, 900, has_taker=True)
     okx_fr_fc = okx_ex.get("funding_forecast_8h_pct")
@@ -595,7 +629,7 @@ def build_intraday_bundle(
                 "price_end_ts": p15_en,
                 "price_return_basis": "open_to_close_of_window",
                 "price_chg_pct": p15_ret,
-                **_oi_meta(w_oi5, 300, "okx:open-interest-history(5m)"),
+                **_oi_meta(w_oi5, 300, "okx:open-interest-history(5m)", a_oi5),
                 "spot_cvd_btc": b15_sum["signed_delta_btc"] if b15_sum else None,
                 "perp_cvd_btc": _r(o15_val, 2) if o15_val is not None else None,
                 "btc_liq_longs_usd": None,
@@ -607,7 +641,7 @@ def build_intraday_bundle(
                 "price_end_ts": p1h_en,
                 "price_return_basis": "open_to_close_of_window",
                 "price_chg_pct": p1h_ret,
-                **_oi_meta(w_oi1h, 3600, "okx:open-interest-history(1H)"),
+                **_oi_meta(w_oi1h, 3600, "okx:open-interest-history(1H)", a_oi1h),
                 "spot_cvd_btc": (spot_cvd_btc or {}).get("1h"),
                 "perp_cvd_btc": (perp_cvd_btc or {}).get("1h"),
                 "btc_liq_longs_usd": None,
@@ -619,7 +653,7 @@ def build_intraday_bundle(
                 "price_end_ts": p4h_en,
                 "price_return_basis": "open_to_close_of_window",
                 "price_chg_pct": p4h_ret,
-                **_oi_meta(w_oi4h, 14400, "okx:open-interest-history(4H)", okx_ex.get("oi_4h_delta_btc"), okx_ex.get("oi_4h_delta_pct")),
+                **_oi_meta(w_oi4h, 14400, "okx:open-interest-history(4H)", a_oi4h),
                 "spot_cvd_btc": (spot_cvd_btc or {}).get("4h"),
                 "perp_cvd_btc": (perp_cvd_btc or {}).get("4h"),
                 "btc_liq_longs_usd": None,
@@ -631,7 +665,7 @@ def build_intraday_bundle(
                 "price_end_ts": p24h_en,
                 "price_return_basis": "open_to_close_of_window",
                 "price_chg_pct": p24h_ret,
-                **_oi_meta(w_oi24h, 14400, "okx:open-interest-history(4H)", okx_ex.get("oi_24h_delta_btc"), okx_ex.get("oi_24h_delta_pct")),
+                **_oi_meta(w_oi24h, 14400, "okx:open-interest-history(4H)", a_oi24h),
                 "spot_cvd_btc": (spot_cvd_btc or {}).get("24h"),
                 "perp_cvd_btc": (perp_cvd_btc or {}).get("24h"),
                 "btc_liq_longs_usd": cg_liq_l,

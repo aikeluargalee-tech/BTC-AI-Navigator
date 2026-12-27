@@ -659,9 +659,9 @@ def okx_derivs(con):
     except Exception as e:
         notes.append(f"oi-1h: {type(e).__name__}")
 
-    # 5m OI history (strictly closed 5m marks -> exact 15m OI delta in F4)
+    # 5m OI history (strictly closed 5m marks -> exact 15m OI delta in F4; 3h headroom)
     try:
-        oi5 = _get("https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=5m&limit=12")["data"]
+        oi5 = _get("https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=5m&limit=36")["data"]
         oi5_rows = _filter_closed_okx_oi(oi5, now_s, bar_sec=300)
         con.execute("DELETE FROM open_interest WHERE venue='okx' AND symbol='BTC-USDT-SWAP-5M' AND ts + 300 > ?", (now_s,))
         con.commit()
@@ -670,13 +670,13 @@ def okx_derivs(con):
     except Exception as e:
         notes.append(f"oi-5m: {type(e).__name__}")
 
-    # OKX 1m swap candles (closed flag c[8]=='1' only, limit=300)
+    # OKX 1m swap candles (closed flag c[8]=='1' only, limit=300 + gap-fill via history-candles)
     try:
         from store import put_minute_bars
-        m1_d = _get("https://www.okx.com/api/v5/market/candles?instId=BTC-USDT-SWAP&bar=1m&limit=300")
-        if m1_d.get("code") == "0":
-            m1_rows = []
-            for c in m1_d.get("data") or []:
+
+        def _parse_okx_1m(raw_list):
+            parsed = []
+            for c in raw_list or []:
                 if len(c) >= 9 and str(c[8]) != "1":
                     continue
                 ts_s = _ms(c[0])
@@ -684,10 +684,44 @@ def okx_derivs(con):
                     continue
                 vol_btc = float(c[6]) if len(c) > 6 else 0.0
                 qv_usd = float(c[7]) if len(c) > 7 else 0.0
-                m1_rows.append((ts_s, float(c[1]), float(c[2]), float(c[3]), float(c[4]), vol_btc, qv_usd, 0.0, 0))
-            m1_rows.sort()
-            if m1_rows:
-                put_minute_bars(con, "okx", "BTC-USDT-SWAP", m1_rows)
+                parsed.append((ts_s, float(c[1]), float(c[2]), float(c[3]), float(c[4]), vol_btc, qv_usd, 0.0, 0))
+            return parsed
+
+        m1_d = _get("https://www.okx.com/api/v5/market/candles?instId=BTC-USDT-SWAP&bar=1m&limit=300")
+        m1_by_ts = {}
+        if m1_d.get("code") == "0":
+            for row in _parse_okx_1m(m1_d.get("data")):
+                m1_by_ts[row[0]] = row
+
+        # Backfill any missing gap between prior DB high-water mark and oldest fetched bar (capped at 5 pages)
+        if m1_by_ts:
+            oldest_new = min(m1_by_ts.keys())
+            prev_row = con.execute(
+                "SELECT MAX(ts) FROM minute_bars WHERE venue='okx' AND symbol='BTC-USDT-SWAP' AND ts < ?",
+                (oldest_new,),
+            ).fetchone()
+            prev_ts = int(prev_row[0]) if prev_row and prev_row[0] is not None else None
+            if prev_ts is not None and (oldest_new - prev_ts) > 60 and (now_s - prev_ts) <= 24 * 3600:
+                cursor_ms = oldest_new * 1000
+                for _ in range(5):
+                    bf_d = _get(
+                        f"https://www.okx.com/api/v5/market/history-candles?instId=BTC-USDT-SWAP&bar=1m&after={cursor_ms}&limit=100"
+                    )
+                    if bf_d.get("code") != "0" or not bf_d.get("data"):
+                        break
+                    bf_rows = _parse_okx_1m(bf_d.get("data"))
+                    if not bf_rows:
+                        break
+                    for row in bf_rows:
+                        m1_by_ts[row[0]] = row
+                    page_oldest = min(r[0] for r in bf_rows)
+                    if page_oldest <= prev_ts + 60:
+                        break
+                    cursor_ms = page_oldest * 1000
+
+        m1_rows = sorted(m1_by_ts.values())
+        if m1_rows:
+            put_minute_bars(con, "okx", "BTC-USDT-SWAP", m1_rows)
     except Exception as e:
         notes.append(f"okx-1m: {type(e).__name__}")
 

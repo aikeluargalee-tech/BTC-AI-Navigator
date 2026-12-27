@@ -887,6 +887,17 @@ def evaluate_packet(
     if misaligned_windows:
         optional_gaps.append(f"oi_price_misaligned:{','.join(misaligned_windows)}")
 
+    mbs = intr.get("minute_bars_summary") or {}
+    for v_name in ("binance_spot", "okx_perp"):
+        cov_map = (mbs.get(v_name) or {}).get("coverage") or {}
+        gap_tfs = [
+            f"{tf}:{int(cv.get('dropped_internal_gap', 0))}"
+            for tf, cv in cov_map.items()
+            if isinstance(cv, dict) and (cv.get("dropped_internal_gap") or 0) > 0
+        ]
+        if gap_tfs:
+            optional_gaps.append(f"intraday_internal_gaps:{v_name}({','.join(gap_tfs)})")
+
     # ── Priority 7: Scenarios, Risks, Positions & 5-Line Readout ──────────────
     def _risk(level: str, support: str, counterpoint: str, eids: list[str]) -> dict[str, Any]:
         return {"level": level, "support": support, "counterpoint": counterpoint, "evidence_ids": eids}
@@ -895,6 +906,13 @@ def evaluate_packet(
     cvd_30d = finite_float(_get(sf, "spot_cvd_btc", "30d"))
     oi_24_pct = finite_float(_get(derivs, "open_interest", "okx_24h_delta_pct"))
     okx_fr_pctl = finite_float(derivs.get("okx_funding_percentile_90d"))
+    row_24h = next((r for r in pos_rows if r.get("window") == "24h"), {})
+    oi_24_align = row_24h.get("alignment_status")
+    oi_24_align_label = (
+        "aligned 4H series"
+        if oi_24_align == "ALIGNED"
+        else f"4H settled series — {oi_24_align or 'UNVERIFIED'} vs 24H price window"
+    )
 
     risks = {
         "spot_demand": _risk(
@@ -905,7 +923,7 @@ def evaluate_packet(
         ),
         "leverage_dependence": _risk(
             "Elevated" if (oi_24_pct is not None and abs(oi_24_pct) >= 4.0) else ("Moderate" if oi_24_pct is not None else "Unknown"),
-            f"OKX 24H OI change {oi_24_pct:+.3f}% (aligned 4H series)." if oi_24_pct is not None else "OKX OI delta unavailable.",
+            f"OKX 24H OI change {oi_24_pct:+.3f}% ({oi_24_align_label})." if oi_24_pct is not None else "OKX OI delta unavailable.",
             f"OKX 90D funding percentile is {okx_fr_pctl:.1f}/100 (not overheated)." if okx_fr_pctl is not None else "Funding percentile unavailable.",
             [funding_ev],
         ),
@@ -1049,12 +1067,26 @@ def evaluate_packet(
     fresh_until_ts = cutoff_ts + FRESH_MAX_AGE_S
     valid_until_ts = cutoff_ts + STRUCTURE_MAX_AGE_S
 
+    st_30d_pct = finite_float(stable.get("change_30d_pct"))
+    full_horizon_parts = []
+    if etf_20d is not None:
+        full_horizon_parts.append(f"ETF 20D {etf_20d/1e9:+.2f}B USD")
+    if st_30d_pct is not None:
+        full_horizon_parts.append(f"stablecoins 30D {st_30d_pct:+.2f}%")
+    if cvd_30d is not None:
+        full_horizon_parts.append(f"30D spot CVD {cvd_30d:+,.0f} BTC")
+    full_horizon_note = (
+        f"Short-window verdict only; broader context: {', '.join(full_horizon_parts)}."
+        if full_horizon_parts
+        else "Short-window verdict only."
+    )
+
     # Sections payload
     sections = {
         "capital_flow_divergence": {
             "cohort_vs_etf_status": "UNAVAILABLE",
             "cohort_vs_etf_reason": "Wallet cohorts (10–100, 100–1,000, 1,000–10,000 BTC) and exchange reserves are unavailable on free feeds.",
-            "kote_7d_vs_etf_5d": {"verdict": kote_etf_verdict, "note": kote_etf_note, "kote_7d_netflow_btc": _r(kote_7d, 2), "etf_1d_usd": _r(etf_1d, 2), "etf_5d_usd": _r(etf_5d, 2), "etf_20d_usd": _r(etf_20d, 2), "etf_excludes": list(etf.get("excludes") or [])},
+            "kote_7d_vs_etf_5d": {"verdict": kote_etf_verdict, "note": kote_etf_note, "full_horizon_note": full_horizon_note, "kote_7d_netflow_btc": _r(kote_7d, 2), "etf_1d_usd": _r(etf_1d, 2), "etf_5d_usd": _r(etf_5d, 2), "etf_20d_usd": _r(etf_20d, 2), "etf_excludes": list(etf.get("excludes") or [])},
             "stablecoins": {"supply_usd": _r(stable.get("supply_usd"), 2), "change_7d_pct": _r(stable.get("change_7d_pct"), 3), "change_30d_pct": _r(stable.get("change_30d_pct"), 3)},
             "onchain_ledgers": {
                 "coinmetrics_mvrv": _r(onchain.get("mvrv"), 4),

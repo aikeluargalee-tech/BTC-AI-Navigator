@@ -267,6 +267,19 @@ def test_monthly_journal_idempotency_replay_and_outcomes() -> None:
         assert r1h["end_return_pct"] == 0.2
 
 
+def test_smi_leverage_alignment_note_and_internal_gaps() -> None:
+    m, m_sha, p_sha = _load_pack114()
+    c = copy.deepcopy(m)
+    # Force 24h OI misalignment and internal OKX 15m gap
+    c["intraday"]["matched_positioning_table"]["windows"]["24h"]["oi_start_ts"] += 3600
+    c["intraday"]["minute_bars_summary"]["okx_perp"]["coverage"]["15m"]["dropped_internal_gap"] = 9
+    v = evaluate_packet(c, input_sha256=m_sha, prompt_sha256=p_sha)
+    assert "MISALIGNED" in v["risks"]["leverage_dependence"]["support"]
+    assert "aligned 4H series" not in v["risks"]["leverage_dependence"]["support"]
+    assert any("intraday_internal_gaps:okx_perp" in g and "15m:9" in g for g in v["quality"]["optional_gaps"])
+    assert "full_horizon_note" in v["sections"]["capital_flow_divergence"]["kote_7d_vs_etf_5d"]
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     fails = 0

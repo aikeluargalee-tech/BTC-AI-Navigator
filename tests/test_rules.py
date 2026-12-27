@@ -1480,6 +1480,52 @@ def test_sr_zones_body_cross_vs_wick_only():
     assert zt[0]["candles"][0]["wick_vs_close"] == "body_cross"
 
 
+def test_copilot_audit_oi_alignment_and_right_edge_gap():
+    """Copilot PACK #131 audit fixes: right-edge 1m partial bucket classification, strict close_ts OI alignment, fail-closed missing marks."""
+    import intraday as _iday
+
+    # 1. Right-edge partial bucket must be dropped_edge_partial (NOT dropped_internal_gap)
+    base = 1798359300  # 2026-12-27 08:15:00 UTC
+    # Full 15m [08:15, 08:30) plus 14 trailing bars [08:30, 08:44), missing 08:44 (> last_retained = 08:43)
+    rows_right_edge = [
+        (base + i * 60, 49700.0, 49750.0, 49680.0, 49720.0, 10.0, 497200.0, 5.5, 100)
+        for i in range(29)
+    ]
+    b15, c15 = _iday.aggregate_1m_bars(rows_right_edge, 15, end_ts=base + 30 * 60)
+    assert len(b15) == 1
+    assert c15["dropped_edge_partial"] == 1 and c15["dropped_internal_gap"] == 0 and c15["status"] == "complete"
+
+    # Real interior gap (missing 08:22 inside first bucket) still flags dropped_internal_gap == 1
+    rows_int_gap = [r for i, r in enumerate(rows_right_edge) if i != 7]
+    b15_g, c15_g = _iday.aggregate_1m_bars(rows_int_gap, 15, end_ts=base + 30 * 60)
+    assert len(b15_g) == 0 and c15_g["dropped_internal_gap"] == 1 and c15_g["dropped_edge_partial"] == 1 and c15_g["status"] == "empty"
+
+    # 2. Strict close_ts OI alignment on 15m reproducing PACK #131 (08:15->08:30 price vs trailing 08:35 OI mark)
+    now_s = base + 30 * 60 + 23  # 08:45:23 UTC
+    oi5 = [
+        (base - 300, 35108.6658, 35108.6658 * 49700.0),       # open 08:10 -> close 08:15 (MATCH START)
+        (base, 35183.2094, 35183.2094 * 49720.0),             # open 08:15 -> close 08:20
+        (base + 300, 35193.8396, 35193.8396 * 49730.0),       # open 08:20 -> close 08:25
+        (base + 600, 35007.7096, 35007.7096 * 49770.0),       # open 08:25 -> close 08:30 (MATCH END)
+        (base + 900, 35048.9165, 35048.9165 * 49750.0),       # open 08:30 -> close 08:35 (trailing -> ignore!)
+        (base + 1200, 35071.0532, 35071.0532 * 49760.0),      # open 08:35 -> close 08:40 (trailing -> ignore!)
+    ]
+    bundle = _iday.build_intraday_bundle(rows_right_edge, [], [], [], oi5, {}, None, [], [], {}, {}, None, now_s)
+    r15 = bundle["matched_positioning_table"]["windows"]["15m"]
+    assert r15["alignment_status"] == "ALIGNED"
+    assert r15["oi_start_close_ts"] == r15["price_start_ts"] == base
+    assert r15["oi_end_close_ts"] == r15["price_end_ts"] == base + 900
+    assert r15["oi_ts_convention"] == "open_ts_represents_close_ts"
+    assert r15["oi_delta_btc"] == round(35007.7096 - 35108.6658, 3)
+
+    # 3. Missing exact close mark fails closed as MISALIGNED (never substitutes trailing mark)
+    oi5_missing_end = [r for r in oi5 if r[0] != base + 600]
+    b_miss = _iday.build_intraday_bundle(rows_right_edge, [], [], [], oi5_missing_end, {}, None, [], [], {}, {}, None, now_s)
+    r15_m = b_miss["matched_positioning_table"]["windows"]["15m"]
+    assert r15_m["alignment_status"] == "MISALIGNED"
+    assert r15_m["oi_delta_btc"] is None and r15_m["oi_source"] is None and "MISALIGNED" in r15_m["oi_reason"]
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
