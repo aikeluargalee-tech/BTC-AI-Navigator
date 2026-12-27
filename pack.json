@@ -1,16 +1,16 @@
 {
-  "pack_no": 131,
+  "pack_no": 132,
   "pack_version": "navigator v1.3",
-  "built": "2026-12-27 08:45:23 UTC / 2026-12-27 16:45:23 SGT",
-  "built_ts": 1798361123,
+  "built": "2026-12-27 12:52:43 UTC / 2026-12-27 20:52:43 SGT",
+  "built_ts": 1798375963,
   "as_of": "2026-12-22 00:00:00 UTC / 2026-12-22 08:00:00 SGT",
   "as_of_ts": 1797897600,
-  "newest_ts": 1798361088,
-  "complete": false,
+  "newest_ts": 1798375956,
+  "complete": true,
   "core_complete": true,
-  "full_complete": false,
-  "hub_status": "DEGRADED",
-  "operating_state": "NORMAL",
+  "full_complete": true,
+  "hub_status": "OK",
+  "operating_state": "OBSERVATORY_ONLY",
   "eac_events_persist": [
     {
       "timeframe": "1h",
@@ -20,22 +20,32 @@
       "anomalies": [
         "close_window_aggressive_selling"
       ]
+    },
+    {
+      "timeframe": "4h",
+      "anchor_close_ts": 1798372800,
+      "anchor_close_price": 50017.82,
+      "tail_return_pct": 0.5383114495856267,
+      "anomalies": [
+        "close_window_price_move",
+        "close_window_volume_spike"
+      ]
     }
   ],
   "build_cadence": {
-    "snapshots_7d": 47,
-    "median_gap_h": 2.87,
+    "snapshots_7d": 48,
+    "median_gap_h": 2.88,
     "expected_max_age_h": 2.0
   },
   "sections": [
     {
       "id": "structure",
       "title": "1 STRUCTURE · own closed UTC klines",
-      "stamp": 1798354800,
-      "age_h": 1.8,
+      "stamp": 1798369200,
+      "age_h": 1.9,
       "status": "OK",
       "max_age_h": 6.0,
-      "expires_ts": 1798376400,
+      "expires_ts": 1798390800,
       "collection_status": "OK",
       "freshness_status": "OK",
       "section_gaps": [],
@@ -45,11 +55,11 @@
     {
       "id": "spot_flow",
       "title": "2 SPOT FLOW & BOOK · executed + L2",
-      "stamp": 1798361087,
+      "stamp": 1798375955,
       "age_h": 0.0,
       "status": "OK",
       "max_age_h": 2.0,
-      "expires_ts": 1798368287,
+      "expires_ts": 1798383155,
       "collection_status": "OK",
       "freshness_status": "OK",
       "section_gaps": [],
@@ -59,11 +69,11 @@
     {
       "id": "derivs",
       "title": "3 DERIVS · OKX + Deribit + CMC + CoinGlass",
-      "stamp": 1798361088,
+      "stamp": 1798375956,
       "age_h": 0.0,
       "status": "OK",
       "max_age_h": 2.0,
-      "expires_ts": 1798368288,
+      "expires_ts": 1798383156,
       "collection_status": "OK",
       "freshness_status": "OK",
       "section_gaps": [],
@@ -74,7 +84,7 @@
       "id": "onchain",
       "title": "4 ON-CHAIN · CoinMetrics + Algoros + Kote",
       "stamp": 1798243200,
-      "age_h": 32.8,
+      "age_h": 36.9,
       "status": "OK",
       "max_age_h": 72.0,
       "expires_ts": 1798502400,
@@ -88,7 +98,7 @@
       "id": "flows",
       "title": "5 FLOWS · ETF + Stablecoins",
       "stamp": 1798070400,
-      "age_h": 80.8,
+      "age_h": 84.9,
       "status": "OK",
       "max_age_h": 120.0,
       "expires_ts": 1798502400,
@@ -102,7 +112,7 @@
       "id": "macro",
       "title": "6 MACRO · Yahoo + FRED",
       "stamp": 1797897600,
-      "age_h": 128.8,
+      "age_h": 132.9,
       "status": "OK",
       "max_age_h": 144.0,
       "expires_ts": 1798416000,
@@ -118,39 +128,38 @@
     "Derived values say DERIVED; estimated liquidation figures say ESTIMATED and are strictly separate from visible L2 order books",
     "SOPR suite uses Algoros single-ledger daily node; exchange netflow and Kote cycle/on-chain metrics use Kote Charts (independent closed-UTC-day ledger)",
     "Gaps: none",
-    "Operating state: NORMAL (EAC=RESOLVED) · CCAM coverage: 1H=NORMAL · 4H=NORMAL · 1D=NORMAL",
-    "Status reasons: CALENDAR_WEEKEND_ROLLOVER(macro)"
+    "Operating state: OBSERVATORY_ONLY (EAC=OBSERVATORY_ONLY) · CCAM coverage: 1H=NORMAL · 4H=ANOMALY_FLAGGED · 1D=NORMAL"
   ],
   "store": {
-    "klines": 2974,
-    "funding": 487,
-    "open_interest": 708,
-    "perp_taker": 706,
+    "klines": 2983,
+    "funding": 488,
+    "open_interest": 750,
+    "perp_taker": 748,
     "macro": 2413,
     "stablecoin": 145,
     "onchain": 2414,
     "etf_flows": 38,
-    "snapshots": 131,
-    "minute_bars": 5440
+    "snapshots": 132,
+    "minute_bars": 5442
   },
   "snapshot": {
-    "spot": 49819.04,
-    "cb_prem_bps": -8.063182269268587,
-    "cvd_24h": 69.25481000000002,
-    "okx_funding": 0.00348512255777,
-    "okx_oi_btc": 35081.66890000014,
-    "deribit_oi_btc": 13100.878822108783,
-    "dvol": 61.08,
-    "wing_skew": 4.390000000000001,
-    "l2_imb_1pct": -11.432036475242157,
+    "spot": 49859.26,
+    "cb_prem_bps": -5.716089649144411,
+    "cvd_24h": 364.18388000000004,
+    "okx_funding": -0.00067604597568,
+    "okx_oi_btc": 35294.677200000144,
+    "deribit_oi_btc": 13205.383524708523,
+    "dvol": 62.6,
+    "wing_skew": 2.3200000000000003,
+    "l2_imb_1pct": 22.936472927605863,
     "etf_1d": 281700000.0
   },
   "prompt_version": "navigator v1.3",
-  "data_chars": 14146,
+  "data_chars": 14137,
   "prompt_chars": 22642,
-  "total_chars": 36796,
+  "total_chars": 36787,
   "quick_prompt_chars": 4413,
-  "quick_total_chars": 18567,
+  "quick_total_chars": 18558,
   "vault_prompt_chars": 7482,
-  "vault_total_chars": 21636
+  "vault_total_chars": 21627
 }
