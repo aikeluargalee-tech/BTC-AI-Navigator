@@ -1,16 +1,16 @@
 {
-  "pack_no": 134,
+  "pack_no": 135,
   "pack_version": "navigator v1.3",
-  "built": "2026-12-27 20:37:52 UTC / 2026-12-28 04:37:52 SGT",
-  "built_ts": 1798403872,
+  "built": "2026-12-28 00:59:47 UTC / 2026-12-28 08:59:47 SGT",
+  "built_ts": 1798419587,
   "as_of": "2026-12-22 00:00:00 UTC / 2026-12-22 08:00:00 SGT",
   "as_of_ts": 1797897600,
-  "newest_ts": 1798403860,
-  "complete": true,
-  "core_complete": true,
-  "full_complete": true,
-  "hub_status": "OK",
-  "operating_state": "NORMAL",
+  "newest_ts": 1798419579,
+  "complete": false,
+  "core_complete": false,
+  "full_complete": false,
+  "hub_status": "DEGRADED",
+  "operating_state": "OBSERVATORY_ONLY",
   "eac_events_persist": [
     {
       "timeframe": "1h",
@@ -30,22 +30,31 @@
         "close_window_price_move",
         "close_window_volume_spike"
       ]
+    },
+    {
+      "timeframe": "1d",
+      "anchor_close_ts": 1798416000,
+      "anchor_close_price": 49282.2,
+      "tail_return_pct": -0.6736877237916605,
+      "anomalies": [
+        "close_window_price_move"
+      ]
     }
   ],
   "build_cadence": {
-    "snapshots_7d": 50,
-    "median_gap_h": 3.13,
+    "snapshots_7d": 51,
+    "median_gap_h": 3.17,
     "expected_max_age_h": 2.0
   },
   "sections": [
     {
       "id": "structure",
       "title": "1 STRUCTURE · own closed UTC klines",
-      "stamp": 1798398000,
-      "age_h": 1.6,
+      "stamp": 1798412400,
+      "age_h": 2.0,
       "status": "OK",
       "max_age_h": 6.0,
-      "expires_ts": 1798419600,
+      "expires_ts": 1798434000,
       "collection_status": "OK",
       "freshness_status": "OK",
       "section_gaps": [],
@@ -55,11 +64,11 @@
     {
       "id": "spot_flow",
       "title": "2 SPOT FLOW & BOOK · executed + L2",
-      "stamp": 1798403859,
+      "stamp": 1798419578,
       "age_h": 0.0,
       "status": "OK",
       "max_age_h": 2.0,
-      "expires_ts": 1798411059,
+      "expires_ts": 1798426778,
       "collection_status": "OK",
       "freshness_status": "OK",
       "section_gaps": [],
@@ -69,11 +78,11 @@
     {
       "id": "derivs",
       "title": "3 DERIVS · OKX + Deribit + CMC + CoinGlass",
-      "stamp": 1798403860,
+      "stamp": 1798419579,
       "age_h": 0.0,
       "status": "OK",
       "max_age_h": 2.0,
-      "expires_ts": 1798411060,
+      "expires_ts": 1798426779,
       "collection_status": "OK",
       "freshness_status": "OK",
       "section_gaps": [],
@@ -84,7 +93,7 @@
       "id": "onchain",
       "title": "4 ON-CHAIN · CoinMetrics + Algoros + Kote",
       "stamp": 1798243200,
-      "age_h": 44.6,
+      "age_h": 49.0,
       "status": "OK",
       "max_age_h": 72.0,
       "expires_ts": 1798502400,
@@ -98,7 +107,7 @@
       "id": "flows",
       "title": "5 FLOWS · ETF + Stablecoins",
       "stamp": 1798070400,
-      "age_h": 92.6,
+      "age_h": 97.0,
       "status": "OK",
       "max_age_h": 120.0,
       "expires_ts": 1798502400,
@@ -112,15 +121,15 @@
       "id": "macro",
       "title": "6 MACRO · Yahoo + FRED",
       "stamp": 1797897600,
-      "age_h": 140.6,
-      "status": "OK",
+      "age_h": 145.0,
+      "status": "STALE",
       "max_age_h": 144.0,
       "expires_ts": 1798416000,
-      "collection_status": "OK",
-      "freshness_status": "OK",
+      "collection_status": "STALE",
+      "freshness_status": "STALE",
       "section_gaps": [],
       "gap_count": 0,
-      "completeness_status": "COMPLETE"
+      "completeness_status": "INCOMPLETE"
     }
   ],
   "flags": [
@@ -128,38 +137,39 @@
     "Derived values say DERIVED; estimated liquidation figures say ESTIMATED and are strictly separate from visible L2 order books",
     "SOPR suite uses Algoros single-ledger daily node; exchange netflow and Kote cycle/on-chain metrics use Kote Charts (independent closed-UTC-day ledger)",
     "Gaps: none",
-    "Operating state: NORMAL (EAC=RESOLVED) · CCAM coverage: 1H=NORMAL · 4H=NORMAL · 1D=NORMAL"
+    "Operating state: OBSERVATORY_ONLY (EAC=OBSERVATORY_ONLY) · CCAM coverage: 1H=NORMAL · 4H=NORMAL · 1D=ANOMALY_FLAGGED",
+    "Status reasons: SECTION_STALE(macro)"
   ],
   "store": {
-    "klines": 3001,
-    "funding": 491,
-    "open_interest": 835,
-    "perp_taker": 832,
-    "macro": 2415,
+    "klines": 3011,
+    "funding": 493,
+    "open_interest": 877,
+    "perp_taker": 874,
+    "macro": 2418,
     "stablecoin": 145,
-    "onchain": 2414,
+    "onchain": 2421,
     "etf_flows": 38,
-    "snapshots": 134,
-    "minute_bars": 5492
+    "snapshots": 135,
+    "minute_bars": 5543
   },
   "snapshot": {
-    "spot": 50216.56,
-    "cb_prem_bps": -6.882191850655974,
-    "cvd_24h": 264.48153,
-    "okx_funding": 0.0047096119745999995,
-    "okx_oi_btc": 35271.88420000011,
-    "deribit_oi_btc": 13009.074173978534,
-    "dvol": 62.14,
-    "wing_skew": 2.6699999999999946,
-    "l2_imb_1pct": -3.5579276394546633,
+    "spot": 49207.49,
+    "cb_prem_bps": -6.123051592348519,
+    "cvd_24h": -250.25651000000016,
+    "okx_funding": 0.00243236532233,
+    "okx_oi_btc": 34061.35020000013,
+    "deribit_oi_btc": 13306.10309773932,
+    "dvol": 62.36,
+    "wing_skew": 4.049999999999997,
+    "l2_imb_1pct": -0.8646606425869553,
     "etf_1d": 281700000.0
   },
   "prompt_version": "navigator v1.3",
-  "data_chars": 14076,
+  "data_chars": 14214,
   "prompt_chars": 22642,
-  "total_chars": 36726,
+  "total_chars": 36864,
   "quick_prompt_chars": 4413,
-  "quick_total_chars": 18497,
+  "quick_total_chars": 18635,
   "vault_prompt_chars": 7482,
-  "vault_total_chars": 21566
+  "vault_total_chars": 21704
 }
