@@ -304,12 +304,27 @@
         });
       }
     } else {
-      const blKey = postureCls === "dn" ? "bl_1_wait" : postureCls === "up" ? "bl_1_up" : "bl_1_mixed";
+      const eventLbl = catT1.shockActive
+        ? (catT1.shockHeadline || tr("usd_data_fallback", "USD Data"))
+        : isUsdSoon
+          ? (calNext.title || tr("usd_data_fallback", "USD Data"))
+          : (catT1.hours != null && catT1.hours <= 24)
+            ? (catT1.name || tr("usd_data_fallback", "USD Data"))
+            : tr("usd_data_fallback", "USD Data");
+      let blKey = "bl_1_mixed";
+      if (postureCls === "up") {
+        blKey = "bl_1_up";
+      } else if (postureCls === "dn") {
+        if (etf5 != null && etf5 < 0) blKey = "bl_1_wait";
+        else if (etf5 != null && etf5 >= 0) blKey = "bl_1_wait_event_in";
+        else blKey = "bl_1_wait_event_na";
+      }
       STATE.blOverview = tpl(blKey, "", {
         spot: fmtUsd(spot, 0),
         floor: fmtUsd(floorCardPx, 0),
         ceil: fmtUsd(ceilPx, 0),
         etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
+        event: eventLbl,
       });
     }
 
@@ -639,7 +654,7 @@
       const sopr = oc.sopr;
       const scvd7 = sf.spot_cvd_btc?.["7d"];
       const longpct = der.okx_top_trader?.long_pct;
-      const blKey = etf5 != null && etf5 < 0 ? (sopr != null && sopr < 1 ? "bl_3_out_loss" : "bl_3_out_gain") : "bl_3_in";
+      const blKey = etf5 == null ? "bl_3_na" : etf5 < 0 ? (sopr != null && sopr < 1 ? "bl_3_out_loss" : "bl_3_out_gain") : "bl_3_in";
       return bottomCard(tpl(blKey, "", {
         etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
         scvd7: scvd7 != null ? fmtSigned(scvd7, 0, " BTC") : "N/A",

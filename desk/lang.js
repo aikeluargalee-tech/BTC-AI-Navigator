@@ -1738,6 +1738,9 @@
       lvl_floor_val_broken: "30D Value Floor · BROKEN",
       lvl_val_broken_sub: "30D VAL broken:",
       bl_1_trim_below_val: "Spot ({spot}) is below {cut} invalidation (1D close {d1c}) and {val} 30D VAL — GATE protective trim is active; watch {low4h} 4H low and {etf5} ETF flows before adding risk.",
+      bl_1_wait_event_in: "Spot ({spot}) remains cautious ahead of {event} — despite {etf5} 5D ETF inflows, keep tactical cash patient between {floor} floor and {ceil} ceiling until the event clears.",
+      bl_1_wait_event_na: "Spot ({spot}) remains cautious ahead of {event} — keep tactical cash patient between {floor} floor and {ceil} ceiling until event volatility clears.",
+      bl_3_na: "5D ETF flow unavailable — 7D spot CVD ({scvd7}) and SOPR ({sopr}) guide near-term spot demand.",
     },
     zh: {
       avwap_high: "锚定VWAP(高点)",
@@ -1762,6 +1765,9 @@
       lvl_floor_val_broken: "30日低沿 (VAL) · 已跌破",
       lvl_val_broken_sub: "30日VAL已跌破:",
       bl_1_trim_below_val: "现价 ({spot}) 已跌破 {cut} 失效位（日线收于 {d1c}）及 {val} 30日VAL — GATE 保护性减仓已触发；先盯紧 {low4h} 4H低点及 {etf5} ETF 流向，再决定加仓。",
+      bl_1_wait_event_in: "现价 ({spot}) 在 {event} 公布前保持谨慎 — 尽管 5 日 ETF 净流入 {etf5}，仍在 {floor} 支撑与 {ceil} 阻力间守住现金等待事件落地。",
+      bl_1_wait_event_na: "现价 ({spot}) 在 {event} 公布前保持谨慎 — 在事件波动消化前，于 {floor} 支撑与 {ceil} 阻力间守住现金耐心等待。",
+      bl_3_na: "5 日 ETF 资金暂不可用 — 当前主要参考 7 日现货 CVD（{scvd7}）与链上 SOPR（{sopr}）判断承接。",
     },
     id: {
       lbl_cb_live: "Premi Coinbase (Langsung)",
@@ -1787,6 +1793,9 @@
       lvl_floor_val_broken: "Lantai Nilai 30H · JEBOL",
       lvl_val_broken_sub: "VAL 30H jebol:",
       bl_1_trim_below_val: "Spot ({spot}) di bawah invalidasi {cut} (close 1D {d1c}) dan VAL 30H {val} — pangkas protektif GATE aktif; pantau low 4H {low4h} dan arus ETF {etf5} sebelum tambah risiko.",
+      bl_1_wait_event_in: "Spot ({spot}) tetap waspada menjelang {event} — meski arus masuk ETF 5H {etf5}, tahan kas taktis di antara lantai {floor} dan atap {ceil} hingga rilis selesai.",
+      bl_1_wait_event_na: "Spot ({spot}) tetap waspada menjelang {event} — tahan kas taktis di antara lantai {floor} dan atap {ceil} hingga volatilitas rilis mereda.",
+      bl_3_na: "Arus ETF 5H tidak tersedia — CVD spot 7H ({scvd7}) dan SOPR ({sopr}) menjadi acuan permintaan spot.",
     },
     ko: {
       avwap_high: "AVWAP 고점",
@@ -1811,6 +1820,9 @@
       lvl_floor_val_broken: "30일 가치 하단 · 이탈됨",
       lvl_val_broken_sub: "30일 VAL 이탈:",
       bl_1_trim_below_val: "현물가 ({spot})가 {cut} 무효화선(일봉 종가 {d1c})과 {val} 30일 VAL 아래에 있어 GATE 보호적 축소가 발동되었습니다 — {low4h} 4H 저점과 ETF 흐름({etf5})을 확인하세요.",
+      bl_1_wait_event_in: "현물가 ({spot})는 {event} 발표를 앞두고 신중 구간 — 5일 ETF 순유입({etf5})에도 이벤트가 해소될 때까지 {floor} 지지선과 {ceil} 저항선 사이에서 현금을 지키며 대기하세요.",
+      bl_1_wait_event_na: "현물가 ({spot})는 {event} 발표를 앞두고 신중 구간 — 이벤트 변동성이 진정될 때까지 {floor} 지지선과 {ceil} 저항선 사이에서 현금을 지키며 대기하세요.",
+      bl_3_na: "5일 ETF 흐름 미제공 — 7일 현물 CVD({scvd7})와 SOPR({sopr})로 단기 현물 수요를 확인하세요.",
     },
     ja: {
       avwap_high: "AVWAP 高値",
@@ -1835,6 +1847,9 @@
       lvl_floor_val_broken: "30日バリュー下限 · 割れ",
       lvl_val_broken_sub: "30日VAL割れ:",
       bl_1_trim_below_val: "現物（{spot}）が撤退目安 {cut}（日足終値 {d1c}）と 30日VAL {val} を下回りGATE防衛縮小が発動中 — リスク追加前に 4H安値 {low4h} と ETF（{etf5}）を確認。",
+      bl_1_wait_event_in: "現物（{spot}）は {event} 発表を控え慎重局面 — 5日ETF純流入（{etf5}）があっても、通過まで {floor} 支持と {ceil} 抵抗の間で現金を待機。",
+      bl_1_wait_event_na: "現物（{spot}）は {event} 発表を控え慎重局面 — 発表後の値動きが落ち着くまで {floor} 支持と {ceil} 抵抗の間で現金を待機。",
+      bl_3_na: "5日ETFフロー取得不可 — 7日現物CVD（{scvd7}）とSOPR（{sopr}）で足元の現物需要を確認。",
     },
     es: {
       avwap_high: "AVWAP Máximo",
@@ -1859,6 +1874,9 @@
       lvl_floor_val_broken: "Suelo Valor 30D · ROTO",
       lvl_val_broken_sub: "VAL 30D roto:",
       bl_1_trim_below_val: "Spot ({spot}) bajo la invalidación {cut} (cierre 1D {d1c}) y el VAL 30D {val} — recorte protector GATE activo; vigila el mín. 4H {low4h} y flujos ETF ({etf5}).",
+      bl_1_wait_event_in: "Spot ({spot}) sigue cauteloso antes de {event} — pese a las entradas ETF 5D ({etf5}), mantén el efectivo paciente entre el suelo {floor} y el techo {ceil} hasta que pase el evento.",
+      bl_1_wait_event_na: "Spot ({spot}) sigue cauteloso antes de {event} — mantén el efectivo paciente entre el suelo {floor} y el techo {ceil} hasta que pase la volatilidad.",
+      bl_3_na: "Flujo ETF 5D no disponible — el CVD spot 7D ({scvd7}) y SOPR ({sopr}) guían la demanda spot.",
     },
     fr: {
       lbl_cb_live: "Prime Coinbase (En direct)",
@@ -1884,6 +1902,9 @@
       lvl_floor_val_broken: "Plancher 30J (VAL) · CASSÉ",
       lvl_val_broken_sub: "VAL 30J cassé :",
       bl_1_trim_below_val: "Spot ({spot}) sous l'invalidation {cut} (clôture 1D {d1c}) et le VAL 30J {val} — allègement protecteur GATE actif ; surveillez le creux 4H {low4h} et flux ETF ({etf5}).",
+      bl_1_wait_event_in: "Spot ({spot}) reste prudent avant {event} — malgré les entrées ETF 5J ({etf5}), gardez votre trésorerie patiente entre le plancher {floor} et le plafond {ceil} jusqu'à l'annonce.",
+      bl_1_wait_event_na: "Spot ({spot}) reste prudent avant {event} — gardez votre trésorerie patiente entre le plancher {floor} et le plafond {ceil} jusqu'à la fin de la volatilité.",
+      bl_3_na: "Flux ETF 5J indisponible — le CVD spot 7J ({scvd7}) et le SOPR ({sopr}) guident la demande spot.",
     },
   };
   Object.keys(POLISH).forEach((code) => {

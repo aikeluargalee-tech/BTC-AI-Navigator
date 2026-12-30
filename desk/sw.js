@@ -3,17 +3,17 @@
  * - Leaves external live spot APIs & MP4 range streams untouched
  * - Uses Network-First (no-store) for live market JSON/MD feeds so data is never stale
  */
-const CACHE_NAME = "btc-companion-desk-v25";
+const CACHE_NAME = "btc-companion-desk-v26";
 const SCOPE_PREFIX = new URL("./", self.location).pathname;
 
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./style.css?v=25",
-  "./lang.js?v=25",
-  "./traps_i18n.js?v=25",
-  "./app.js?v=25",
+  "./style.css?v=26",
+  "./lang.js?v=26",
+  "./traps_i18n.js?v=26",
+  "./app.js?v=26",
   "./data/spot_traps.json",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
