@@ -283,6 +283,22 @@
       }
     }
 
+    const ceilAbove = spot != null && ceilPx != null && spot > ceilPx;
+    const swingHighsAbove = (g?.anchors?.swing_highs || [])
+      .map((h) => Number(h?.price))
+      .filter((p) => Number.isFinite(p) && spot != null && p > spot)
+      .sort((a, b) => a - b);
+    const nextCeilPx = swingHighsAbove.length
+      ? swingHighsAbove[0]
+      : (vp.vah != null && spot != null && vp.vah > spot ? vp.vah : null);
+    const ceilLbl = ceilAbove ? tr("lvl_ceil_probing", "Ceiling · PROBING ABOVE") : tr("lvl_ceil", "Ceiling");
+    const ceilValCls = ceilAbove ? "warn-txt" : "dn-txt";
+    const ceilSub = ceilAbove
+      ? (nextCeilPx != null
+          ? `${esc(tr("lvl_next_ceil_sub", "Next:"))} ${fmtUsd(nextCeilPx, 0)} · ${esc(tr("lvl_confirm_1d_sub", "Confirm on 1D close"))}`
+          : esc(tr("lvl_confirm_1d_sub", "Confirm on 1D close")))
+      : "";
+
     if (trimTriggered) {
       if (valBroken && low4h != null) {
         STATE.blOverview = tpl("bl_1_trim_below_val", "", {
@@ -318,11 +334,16 @@
         if (etf5 != null && etf5 < 0) blKey = "bl_1_wait";
         else if (etf5 != null && etf5 >= 0) blKey = "bl_1_wait_event_in";
         else blKey = "bl_1_wait_event_na";
+      } else if (ceilAbove) {
+        blKey = nextCeilPx != null ? "bl_1_mixed_above_ceil_next" : "bl_1_mixed_above_ceil";
+      } else if (spot != null && floorCardPx != null && spot < floorCardPx) {
+        blKey = "bl_1_mixed_below_floor";
       }
       STATE.blOverview = tpl(blKey, "", {
         spot: fmtUsd(spot, 0),
         floor: fmtUsd(floorCardPx, 0),
         ceil: fmtUsd(ceilPx, 0),
+        nextCeil: nextCeilPx != null ? fmtUsd(nextCeilPx, 0) : "",
         etf5: etf5 != null ? fmtSignedUsd(etf5, 1) : "N/A",
         event: eventLbl,
       });
@@ -343,7 +364,7 @@
         </div>
         <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--muted);margin:6px 0 4px;">${esc(tr("lbl_levels", "Key Price Levels to Watch"))}</div>
         <div class="grid-${cutPx ? "4" : "3"}">
-          <div class="stat"><div class="k">${esc(tr("lvl_ceil", "Ceiling"))}</div><div class="v dn-txt">${fmtUsd(ceilPx, 0)}</div></div>
+          <div class="stat"><div class="k">${esc(ceilLbl)}</div><div class="v ${ceilValCls}">${fmtUsd(ceilPx, 0)}</div>${ceilSub ? `<div class="sub">${ceilSub}</div>` : ""}</div>
           <div class="stat"><div class="k">${esc(tr("lvl_fair", "High-Volume Magnet (POC)"))}</div><div class="v warn-txt">${fmtUsd(fairPx, 0)}</div></div>
           <div class="stat"><div class="k">${esc(floorLbl)}</div><div class="v ${floorValCls}">${fmtUsd(floorCardPx, 0)}</div>${floorSub ? `<div class="sub">${floorSub}</div>` : ""}</div>
           ${cutPx ? `<div class="stat"><div class="k">${esc(cutLbl)}</div><div class="v dn-txt">${fmtUsd(cutPx, 0)}</div>${trimTriggered ? `<div class="sub">${esc(tr("lvl_reclaim_sub", "Reclaim on 1D close"))}</div>` : ""}</div>` : ""}
